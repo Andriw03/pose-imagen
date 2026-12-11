@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pose a imagen</title>
+<meta name="theme-color" content="#0f1115">
+<style>
+:root{--bg:#0f1115;--ink:#f4f4f2;--acc:#ff5a5f;--muted:#a3a8b0;--card:#1c2027}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button,.btn{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;padding:12px 18px;min-height:44px;background:var(--card);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);color:#fff}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#stage{position:fixed;inset:0;background:#000}
+#video,#photo,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#photo{display:none}
+.mirror{transform:scaleX(-1)}
+
+header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;display:flex;justify-content:space-between;align-items:center;gap:12px;background:linear-gradient(#000a,#0000)}
+header h1{font-size:18px;font-weight:800}
+#status{font-size:13px;color:var(--muted);background:#0008;padding:6px 10px;border-radius:999px;white-space:nowrap}
+
+#show{position:fixed;left:50%;top:44%;width:min(66vw,46vh);transform:translate(-50%,-50%);text-align:center;pointer-events:none;display:none}
+#show img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:28px;filter:drop-shadow(0 10px 30px #0009)}
+#show p{margin-top:10px;font-weight:800;font-size:22px;text-shadow:0 2px 8px #000}
+#show.pop{animation:pop .35s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:translate(-50%,-50%) scale(.5);opacity:0}}
+
+#intro{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:var(--bg)}
+#intro div{max-width:420px}
+#intro h2{font-size:34px;line-height:1.05;margin-bottom:12px}
+#intro p{color:var(--muted);margin-bottom:20px}
+#intro ul{list-style:none;padding:0;margin-bottom:24px;display:grid;gap:8px}
+#intro li{background:var(--card);padding:10px 14px;border-radius:14px;font-size:15px}
+#intro li b{color:var(--acc)}
+#msg{color:#ffb4b4;font-size:14px;margin-top:14px}
+
+nav{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(env(safe-area-inset-bottom) + 14px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center;background:linear-gradient(#0000,#000b)}
+nav input,#sheet input{display:none}
+
+#sheet{position:fixed;left:0;right:0;bottom:0;max-height:80vh;overflow:auto;background:var(--card);border-radius:22px 22px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);transform:translateY(105%);transition:transform .25s}
+#sheet.open{transform:none}
+#sheet h3{font-size:20px;margin-bottom:4px}
+#sheet>p{color:var(--muted);font-size:14px;margin-bottom:12px}
+.row{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;align-items:center;padding:10px 0;border-top:1px solid #ffffff14}
+.row img{width:64px;height:64px;object-fit:contain;border-radius:14px;background:#0003}
+.row b{display:block}
+.row small{color:var(--muted);display:block;margin-bottom:6px}
+.row .acts{display:flex;gap:6px;flex-wrap:wrap}
+.row .btn,.row button{padding:8px 12px;min-height:38px;font-size:13px;background:#ffffff14}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <img id="photo" alt="Foto de prueba">
+  <canvas id="overlay"></canvas>
+</div>
+
+<header>
+  <h1>Pose a imagen</h1>
+  <span id="status">Listo</span>
+</header>
+
+<figure id="show"><img id="showImg" alt=""><p id="showTxt"></p></figure>
+
+<nav>
+  <button id="flip" type="button">Cambiar cámara</button>
+  <label class="btn">Probar con foto<input id="photoIn" type="file" accept="image/*"></label>
+  <button id="cfg" type="button">Imágenes</button>
+</nav>
+
+<section id="sheet" aria-label="Personalizar imágenes">
+  <h3>Imagen para cada pose</h3>
+  <p>Toca "Cambiar" para usar una foto o imagen tuya. Se guarda en este navegador.</p>
+  <div id="list"></div>
+  <p style="margin-top:12px"><button id="close" type="button" class="pri">Listo</button></p>
+</section>
+
+<section id="intro">
+  <div>
+    <h2>Haz una pose y aparece una imagen</h2>
+    <p>La cámara detecta tu cuerpo en tiempo real. Aléjate hasta que se vean tu cabeza, hombros y cintura.</p>
+    <ul id="poseList"></ul>
+    <button id="start" class="pri" type="button">Activar cámara</button>
+    <p id="msg"></p>
+  </div>
+</section>
+
+<script type="module">
+import {PoseLandmarker,FilesetResolver,DrawingUtils} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+{
+const WASM="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL="https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+const HOLD=6; // frames seguidos que debe mantenerse una pose antes de cambiar la imagen
+
+const $=id=>document.getElementById(id);
+const video=$("video"),photo=$("photo"),canvas=$("overlay"),ctx=canvas.getContext("2d");
+const status=t=>$("status").textContent=t;
+
+// ---------- Imágenes por defecto (SVG) ----------
+const art=(bg,fg,inner,txt)=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(
+ `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" rx="36" fill="${bg}"/><g fill="${fg}" stroke="${fg}">${inner}</g><text x="100" y="186" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="26" fill="${fg}" stroke="none">${txt}</text></svg>`);
+
+const POSES=[
+ {id:"up",name:"Brazos arriba",hint:"Ambas manos sobre la cabeza",
+  def:art("#ff7a1a","#fff",`<path stroke="none" d="M65 30h70v32a35 35 0 0 1-70 0z"/><path fill="none" stroke-width="8" d="M65 40H48a20 20 0 0 0 20 32M135 40h17a20 20 0 0 1-20 32"/><rect stroke="none" x="92" y="96" width="16" height="24"/><rect stroke="none" x="68" y="120" width="64" height="16" rx="4"/>`,"¡Gol!")},
+ {id:"wave",name:"Una mano arriba",hint:"Solo una mano sobre la cabeza",
+  def:art("#13a8a0","#fff",`<g stroke="none"><rect x="68" y="72" width="64" height="74" rx="24"/><rect x="70" y="34" width="14" height="56" rx="7"/><rect x="88" y="24" width="14" height="62" rx="7"/><rect x="106" y="28" width="14" height="60" rx="7"/><rect x="124" y="42" width="13" height="50" rx="6.5"/><rect x="44" y="84" width="14" height="46" rx="7" transform="rotate(-40 51 107)"/></g>`,"¡Hola!")},
+ {id:"t",name:"Pose T",hint:"Brazos estirados a los lados",
+  def:art("#2f6fe4","#fff",`<path stroke="none" d="M100 20c7 0 10 8 10 16v32l54 30v15l-54-14v30l16 12v11l-26-7-26 7v-11l16-12v-30l-54 14V98l54-30V36c0-8 3-16 10-16z"/>`,"¡A volar!")},
+ {id:"cross",name:"Brazos cruzados",hint:"Cruza los brazos frente al pecho",
+  def:art("#ffd23f","#1a1a1a",`<path fill="none" stroke-width="24" stroke-linecap="round" d="M58 38l84 100M142 38l-84 100"/>`,"¡Alto!")},
+ {id:"hips",name:"Manos en la cintura",hint:"Manos en la cadera, codos hacia afuera",
+  def:art("#d7263d","#fff",`<polygon stroke="none" points="100,18 121,68 174,70 132,103 147,154 100,125 53,154 68,103 26,70 79,68"/>`,"¡Poder!")}
+];
+const byId=Object.fromEntries(POSES.map(p=>[p.id,p]));
+
+const store={
+ get(id){try{return localStorage.getItem("poseimg:"+id)}catch{return null}},
+ set(id,v){try{v?localStorage.setItem("poseimg:"+id,v):localStorage.removeItem("poseimg:"+id);return true}catch{return false}}
+};
+const imgFor=id=>store.get(id)||byId[id].def;
+
+$("poseList").innerHTML=POSES.map(p=>`<li><b>${p.name}</b> · ${p.hint}</li>`).join("");
+
+// ---------- Clasificador de poses ----------
+// Landmarks MediaPipe: 0 nariz, 11/12 hombros, 13/14 codos, 15/16 muñecas, 23/24 caderas (izq/der de la persona)
+function classify(lm,w,h){
+ const P=i=>({x:lm[i].x*w,y:lm[i].y*h,v:lm[i].visibility ?? 1});
+ const n=P(0),ls=P(11),rs=P(12),le=P(13),re=P(14),lw=P(15),rw=P(16),lh=P(23),rh=P(24);
+ if([n,ls,rs].some(p=>p.v<0.5)) return null; // no se ve bien a la persona
+ const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+ const sw=d(ls,rs)||1;                 // ancho de hombros = escala del cuerpo
+ const sy=(ls.y+rs.y)/2, mx=(ls.x+rs.x)/2;
+ const above=p=>p.y<n.y-0.1*sw;
+
+ if(above(lw)&&above(rw)) return "up";
+ if((above(lw)&&rw.y>sy)||(above(rw)&&lw.y>sy)) return "wave";
+ if(Math.abs(lw.y-ls.y)<0.5*sw&&Math.abs(rw.y-rs.y)<0.5*sw&&Math.abs(lw.x-rw.x)>2.4*sw) return "t";
+
+ const hipsOk=lh.v>0.4&&rh.v>0.4;
+ const hy=hipsOk?(lh.y+rh.y)/2:sy+1.6*sw;
+ const ls_=Math.sign(ls.x-mx), rs_=Math.sign(rs.x-mx);
+ const chest=p=>p.y>sy-0.3*sw&&p.y<hy;
+ if(Math.sign(lw.x-mx)===rs_&&Math.sign(rw.x-mx)===ls_&&chest(lw)&&chest(rw)) return "cross";
+ if(hipsOk&&d(lw,lh)<0.75*sw&&d(rw,rh)<0.75*sw&&Math.abs(le.x-re.x)>1.4*sw) return "hips";
+ return "none";
+}
+
+// ---------- Mostrar imagen ----------
+const show=$("show");
+let current="none",cand=null,count=0;
+function render(k){
+ if(k==="none"||k===null){show.style.display="none";return}
+ $("showImg").src=imgFor(k);
+ $("showTxt").textContent=byId[k].name;
+ show.style.display="block";
+ show.classList.remove("pop");void show.offsetWidth;show.classList.add("pop");
+}
+function handle(k,instant){
+ if(instant){current=k;render(k);return}
+ if(k===cand)count++;else{cand=k;count=1}
+ if(count>=HOLD&&k!==current){current=k;render(k)}
+}
+
+// ---------- Dibujo del esqueleto ----------
+const du=new DrawingUtils(ctx);
+function draw(res,w,h){
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+ ctx.clearRect(0,0,w,h);
+ for(const L of res.landmarks||[]){
+  du.drawConnectors(L,PoseLandmarker.POSE_CONNECTIONS,{color:"#ff5a5f",lineWidth:5});
+  du.drawLandmarks(L,{radius:4,color:"#ffffff",lineWidth:1});
+ }
+}
+
+// ---------- Modelo ----------
+let lm=null,mode=null;
+async function loadModel(){
+ if(lm)return;
+ status("Cargando modelo…");
+ const fs=await FilesetResolver.forVisionTasks(WASM);
+ const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:"VIDEO",numPoses:1});
+ try{lm=await PoseLandmarker.createFromOptions(fs,opts("GPU"))}
+ catch{lm=await PoseLandmarker.createFromOptions(fs,opts("CPU"))}
+ mode="VIDEO";
+}
+async function setMode(m){if(mode!==m){await lm.setOptions({runningMode:m});mode=m}}
+
+// ---------- Cámara ----------
+let stream=null,facing="user",raf=0,lastT=-1,frames=0,fpsT=performance.now();
+function stopCam(){cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null}
+async function startCam(){
+ if(!navigator.mediaDevices?.getUserMedia)
+  throw new Error("Este navegador no da acceso a la cámara aquí. Abre la página desde una dirección https:// (no como archivo local).");
+ stopCam();
+ stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:640},height:{ideal:480}}});
+ video.srcObject=stream;
+ await video.play();
+ photo.style.display="none";video.style.display="block";
+ const m=facing==="user";
+ video.classList.toggle("mirror",m);canvas.classList.toggle("mirror",m);
+ await setMode("VIDEO");
+ cand=null;count=0;
+ try{await navigator.wakeLock?.request("screen")}catch{}
+ loop();
+}
+function loop(){
+ if(video.readyState>=2&&video.currentTime!==lastT){
+  lastT=video.currentTime;
+  const w=video.videoWidth,h=video.videoHeight;
+  const res=lm.detectForVideo(video,performance.now());
+  draw(res,w,h);
+  const L=res.landmarks?.[0];
+  const k=L?classify(L,w,h):null;
+  handle(k??"none");
+  frames++;
+  const now=performance.now();
+  if(now-fpsT>1000){
+   const label=!L?"No te veo":k===null?"Aléjate un poco":current==="none"?"Sin pose":byId[current].name;
+   status(`${label} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
+  }
+ }
+ raf=requestAnimationFrame(loop);
+}
+
+// ---------- Eventos ----------
+$("start").onclick=async()=>{
+ const b=$("start");b.disabled=true;$("msg").textContent="";
+ try{await loadModel();await startCam();$("intro").style.display="none"}
+ catch(e){
+  const t=e?.name==="NotAllowedError"?"Permiso de cámara denegado. Actívalo en la configuración del navegador.":(e?.message||String(e));
+  $("msg").textContent=t;status("Error");b.disabled=false;
+ }
+};
+$("flip").onclick=async()=>{
+ facing=facing==="user"?"environment":"user";
+ try{await startCam()}catch(e){status("No se pudo cambiar")}
+};
+$("photoIn").onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+  await loadModel();stopCam();
+  photo.src=URL.createObjectURL(f);await photo.decode();
+  video.style.display="none";photo.style.display="block";
+  video.classList.remove("mirror");canvas.classList.remove("mirror");
+  await setMode("IMAGE");
+  const res=lm.detect(photo);
+  draw(res,photo.naturalWidth,photo.naturalHeight);
+  const L=res.landmarks?.[0];
+  const k=L?classify(L,photo.naturalWidth,photo.naturalHeight):null;
+  handle(k??"none",true);
+  status(!L?"No hay persona en la foto":k===null?"Cuerpo poco visible":k==="none"?"Sin pose reconocida":byId[k].name);
+  $("intro").style.display="none";
+ }catch(err){status("Error con la foto")}
+ e.target.value="";
+};
+
+// ---------- Personalizar imágenes ----------
+function renderList(){
+ $("list").innerHTML=POSES.map(p=>`<div class="row"><img src="${imgFor(p.id)}" alt=""><div><b>${p.name}</b><small>${p.hint}</small><div class="acts"><label class="btn">Cambiar<input type="file" accept="image/*" data-id="${p.id}"></label>${store.get(p.id)?`<button type="button" data-reset="${p.id}">Restaurar</button>`:""}</div></div></div>`).join("");
+}
+async function shrink(file,max=512){
+ const img=new Image();img.src=URL.createObjectURL(file);await img.decode();
+ const s=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+ const c=document.createElement("canvas");c.width=Math.round(img.naturalWidth*s);c.height=Math.round(img.naturalHeight*s);
+ c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+ return c.toDataURL("image/png");
+}
+$("list").addEventListener("change",async e=>{
+ const id=e.target.dataset.id,f=e.target.files?.[0];if(!id||!f)return;
+ const url=await shrink(f);
+ if(!store.set(id,url)){byId[id].def=url;status("Imagen aplicada (no se pudo guardar)")}
+ renderList();if(current===id)render(id);
+});
+$("list").addEventListener("click",e=>{
+ const id=e.target.dataset?.reset;if(!id)return;
+ store.set(id,null);renderList();if(current===id)render(id);
+});
+$("cfg").onclick=()=>{renderList();$("sheet").classList.add("open")};
+$("close").onclick=()=>$("sheet").classList.remove("open");
+}
+</script>
+</body>
+</html>
