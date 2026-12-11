@@ -69,7 +69,7 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 .l-error{color:#ff9a9a}.l-warn{color:#ffd27a}.l-info{color:#cfd3d8}
 </style>
 <script>
-window.APP_VERSION="v9";
+window.APP_VERSION="v10";
 /* Log en pantalla: se carga antes que todo para capturar cualquier error, incluso si falla la librería */
 (function(){
   var L=[],errs=0,box,list,btn;
@@ -239,14 +239,14 @@ const {FaceLandmarker,GestureRecognizer,FilesetResolver,DrawingUtils}=V;
 const WASM="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 const FACE_MODEL="https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const HAND_MODEL="https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
-const HOLD=5; // frames seguidos con el mismo gesto antes de cambiar la imagen
+const HOLD=8; // frames seguidos con el mismo gesto antes de cambiar la imagen
 
 // Umbrales (0 a 1, salvo tilt en grados). Súbelos si hay falsos positivos, bájalos si cuesta activar.
 // Umbrales de cara: cuánto cambia cada valor respecto de TU cara neutra (calibrada).
 // Indicadores del modelo: 0 = como en reposo, 1 = el máximo posible desde tu base.
 // Ojos y boca se miden también con la geometría de los puntos (apertura del ojo, ancho de la boca) en proporción a tu base.
-const T={gesture:.55,jaw:.35,pucker:.45,kissW:.85,puffPk:.3,puffW:.92,puff:.3,frown:.3,smile:.35,
-         eyeClosed:.55,eyeOpen:.75,tilt:18,
+const T={gesture:.55,jaw:.35,kissW:.82,puffCheek:1.04,puff:.3,frown:.3,smile:.35,
+         eyeClosed:.55,eyeOpen:.75,tilt:18,thumbOut:.55,
          punchGrow:1.45,punchMs:400,punchHold:1200};
 
 const $=id=>document.getElementById(id);
@@ -298,11 +298,14 @@ function startCalib(){calib={n:0,sum:{}};console.info("Calibrando cara neutra…
 // Apertura de cada ojo (alto/ancho del ojo) y ancho de la boca en proporción al ancho de la cara
 function geo(flm,W,H){
  const d=(a,b)=>Math.hypot((flm[a].x-flm[b].x)*W,(flm[a].y-flm[b].y)*H)||1e-6;
- return {_earR:d(159,145)/d(33,133),_earL:d(386,374)/d(263,362),_mouthW:d(61,291)/d(234,454)};
+ const eyes=d(33,263);
+ return {_earR:d(159,145)/d(33,133),_earL:d(386,374)/d(263,362),_mouthW:d(61,291)/d(234,454),
+         _cheekW:(d(205,425)+d(187,411)+d(147,376))/3/eyes};
 }
 function calibStep(fr,W,H){
  if(!fr?.faceBlendshapes?.length||!fr.faceLandmarks?.length)return;
  const b={...blend(fr),...geo(fr.faceLandmarks[0],W,H)};
+ if((b.jawOpen||0)>.3)return; // no calibrar con la boca abierta
  for(const k in b)calib.sum[k]=(calib.sum[k]||0)+b[k];
  if(++calib.n<CALN)return;
  base={};for(const k in calib.sum)base[k]=calib.sum[k]/calib.n;
@@ -323,6 +326,7 @@ function faceFeatures(fr,W,H){
   frown:(n("browDownLeft")+n("browDownRight"))/2,smile:(n("mouthSmileLeft")+n("mouthSmileRight"))/2,
   eyeL:g._earL/(base._earL||g._earL),eyeR:g._earR/(base._earR||g._earR), // 1 = abierto como en reposo
   mouthW:g._mouthW/(base._mouthW||g._mouthW),                          // 1 = ancho de boca en reposo
+  cheekW:g._cheekW/(base._cheekW||g._cheekW),                          // 1 = ancho de mejillas en reposo
   tilt:Math.atan2((flm[263].y-flm[33].y)*H,(flm[263].x-flm[33].x)*W)*180/Math.PI
  };
 }
@@ -331,9 +335,11 @@ function faceExpr(fr,W,H){
  const out=[],shut=f.jaw<.15;
  const cL=f.eyeL<T.eyeClosed,cR=f.eyeR<T.eyeClosed,oL=f.eyeL>T.eyeOpen,oR=f.eyeR>T.eyeOpen;
  if(f.jaw>T.jaw)out.push("mouth");
- // Mejillas infladas: labios cerrados y empujados, pero la boca NO se angosta (en el beso sí)
- if(f.puff>T.puff||(shut&&f.pucker>T.puffPk&&f.mouthW>T.puffW))out.push("puff");
- if(shut&&f.pucker>T.pucker&&f.mouthW<T.kissW)out.push("kiss");
+ // Geometría en vez del indicador "labios afuera" (en algunas caras es puro ruido)
+ // Mejillas: la cara se ensancha a la altura de las mejillas, boca cerrada, sin sonreír ni angostar la boca
+ if(shut&&f.smile<.2&&f.mouthW>T.kissW&&f.mouthW<1.08&&(f.cheekW>T.puffCheek||f.puff>T.puff))out.push("puff");
+ // Beso: boca cerrada y bastante más angosta que en reposo
+ if(shut&&f.mouthW<T.kissW)out.push("kiss");
  if((cL&&oR)||(cR&&oL))out.push("wink");
  if(f.frown>T.frown)out.push("frown");
  if(f.smile>T.smile)out.push("smile");
@@ -345,12 +351,27 @@ function faceExpr(fr,W,H){
 // ---------- Clasificación: manos ----------
 let fistHist=[];
 const bbox=L=>{let x0=1,x1=0,y0=1,y1=0;for(const p of L){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)}return{x0,x1,y0,y1}};
+// Forma de la mano en 3D (worldLandmarks, en metros): no depende del ángulo de la mano respecto de la cámara
+const d3=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
+function handShape(WL){
+ const palm=d3(WL[0],WL[9])||1e-6;
+ const curled=[[8,6],[12,10],[16,14],[20,18]].filter(([t,p])=>d3(WL[t],WL[0])<d3(WL[p],WL[0])).length; // punta más cerca de la muñeca que el nudillo medio
+ const thumbOut=d3(WL[4],WL[5])>T.thumbOut*palm;                                                       // pulgar lejos del nudillo del índice
+ return {curled,thumbOut};
+}
+let lastShape=null;
 function handGesture(hr,flm,W,H,now,still){
- const hands=(hr?.landmarks||[]).map((L,i)=>({L,g:hr.gestures?.[i]?.[0]}));
+ const hands=(hr?.landmarks||[]).map((L,i)=>{
+  const WL=hr.worldLandmarks?.[i]?.length?hr.worldLandmarks[i]:L.map(p=>({x:p.x*W,y:p.y*H,z:(p.z||0)*W}));
+  const sh=handShape(WL),g=hr.gestures?.[i]?.[0];
+  const fist=(sh.curled>=4&&!sh.thumbOut)||(g?.categoryName==="Closed_Fist"&&g.score>T.gesture);
+  return {L,g,sh,fist};
+ });
+ lastShape=hands[0]?.sh||null;
  if(!hands.length){fistHist=[];return []}
  const out=[];
  // Golpe: un puño cuyo tamaño en pantalla crece rápido (se acerca a la cámara)
- const fist=hands.find(h=>h.g?.categoryName==="Closed_Fist"&&h.g.score>T.gesture);
+ const fist=hands.find(h=>h.fist);
  if(fist&&!still){
   const b=bbox(fist.L),size=Math.hypot((b.x1-b.x0)*W,(b.y1-b.y0)*H);
   fistHist.push({t:now,s:size});fistHist=fistHist.filter(e=>now-e.t<T.punchMs);
@@ -361,8 +382,12 @@ function handGesture(hr,flm,W,H,now,still){
  const up=hands.filter(h=>Math.min(h.L[8].y,h.L[12].y)<top&&h.L[0].y<chin).length;
  if(up>=2)out.push("bothUp");
  if(up>=1)out.push("handUp");
- const map={Closed_Fist:"fist",Thumb_Up:"thumbUp",Thumb_Down:"thumbDown",Victory:"victory",ILoveYou:"rock",Pointing_Up:"point",Open_Palm:"palm"};
- for(const h of hands){const c=h.g;if(c&&c.score>T.gesture&&map[c.categoryName])out.push(map[c.categoryName])}
+ const map={Thumb_Up:"thumbUp",Thumb_Down:"thumbDown",Victory:"victory",ILoveYou:"rock",Pointing_Up:"point",Open_Palm:"palm"};
+ for(const h of hands){
+  if(h.fist){out.push("fist");continue} // la forma propia manda: un puño no es "pulgar abajo"
+  const c=h.g;
+  if(c&&c.score>T.gesture&&map[c.categoryName])out.push(map[c.categoryName]);
+ }
  return out;
 }
 
@@ -443,7 +468,7 @@ async function allToCPU(){
   if(delegate.face==="GPU")await rebuildCPU("face");
   if(delegate.hands==="GPU")await rebuildCPU("hands");
  }catch(err){console.error("No se pudo recrear en CPU:",err)}
- finally{rebuilding=false}
+ finally{rebuilding=false;if(stream){console.info("Cambió el procesador: se recalibra la cara");startCalib()}}
 }
 async function reloadModels(){
  rebuilding=true;
@@ -451,7 +476,7 @@ async function reloadModels(){
   try{face?.close()}catch{};try{hands?.close()}catch{};face=hands=null;
   await loadModels();
  }catch(err){console.error("No se pudieron recargar los modelos:",err)}
- finally{rebuilding=false}
+ finally{rebuilding=false;if(stream)startCalib()}
 }
 function paintProc(){const b=document.getElementById("procBtn");if(b)b.textContent="Procesador: "+(forceCPU?"CPU":"automático")}
 async function loadModels(){
@@ -502,7 +527,7 @@ async function startCam(){
  video.classList.toggle("mirror",m);canvas.classList.toggle("mirror",m);
  await setMode("VIDEO");
  cand=null;count=0;lockUntil=0;fistHist=[];lastFace=lastHands=null;faceC=[];handC=[];seenFace=false;stats.t=performance.now();
- if(!Object.keys(base).length||base._earL==null)startCalib(); // v9 necesita calibrar también la geometría
+ if(!Object.keys(base).length||base._cheekW==null)startCalib(); // v9 necesita calibrar también la geometría
  try{wake=await navigator.wakeLock?.request("screen")}catch{}
  paintVals();
  loop();
@@ -583,13 +608,13 @@ function valsText(){
  const g=(lastHands?.gestures||[]).map(h=>h[0]?`${h[0].categoryName} ${x(h[0].score)}`:"").filter(Boolean).join(", ")||"–";
  return [
   `boca abierta   ${x(f.jaw)}  (>${T.jaw})`,
-  `labios afuera  ${x(f.pucker)}  (beso>${T.pucker})`,
-  `ancho boca     ${x(f.mouthW)}  (beso<${T.kissW} · mejillas>${T.puffW})`,
+  `ancho boca     ${x(f.mouthW)}  (beso<${T.kissW})`,
+  `ancho mejillas ${x(f.cheekW)}  (infladas>${T.puffCheek})`,
   `ceño           ${x(f.frown)}  (>${T.frown})`,
   `sonrisa        ${x(f.smile)}  (>${T.smile})`,
   `ojo izq/der    ${x(f.eyeL)} / ${x(f.eyeR)}  (cerrado<${T.eyeClosed})`,
   `inclinación    ${Math.round(f.tilt)}°  (>${T.tilt}°)`,
-  `manos: ${g}`,
+  `manos: ${g}`+(lastShape&&lastHands?.landmarks?.length?` · dedos doblados ${lastShape.curled}/4 · pulgar ${lastShape.thumbOut?"afuera":"adentro"}`:""),
   `cara: ${delegate.face} · manos: ${delegate.hands}${calib?" · calibrando":""}`
  ].join("\n");
 }
