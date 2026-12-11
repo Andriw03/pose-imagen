@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Pose a imagen</title>
+<title>Gestos a imagen</title>
 <meta name="theme-color" content="#0f1115">
 <style>
 :root{--bg:#0f1115;--ink:#f4f4f2;--acc:#ff5a5f;--muted:#a3a8b0;--card:#1c2027}
@@ -130,6 +130,19 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 </script>
 </head>
 <body>
+<style>
+#intro{place-items:start center;overflow:auto}
+#intro .box{max-width:460px;width:100%;padding:calc(env(safe-area-inset-top) + 24px) 0 120px}
+#intro h4{font-size:13px;color:var(--muted);font-weight:600;margin:14px 0 6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips span{background:var(--card);padding:7px 11px;border-radius:999px;font-size:14px}
+.acts2{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+#back{background:#000a;border:1px solid #ffffff33;padding:10px 14px;min-height:40px}
+header h1{flex:1}
+.row input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);vertical-align:middle}
+.row .on{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.row.off img{opacity:.35}
+</style>
 
 <div id="stage">
   <video id="video" playsinline muted></video>
@@ -138,7 +151,8 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 </div>
 
 <header>
-  <h1>Pose a imagen</h1>
+  <button id="back" type="button" hidden>← Salir</button>
+  <h1>Gestos a imagen</h1>
   <span id="status">Listo</span>
 </header>
 
@@ -146,183 +160,227 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 
 <figure id="show"><img id="showImg" alt=""><p id="showTxt"></p></figure>
 
-<nav>
+<input id="photoIn" type="file" accept="image/*" hidden>
+
+<nav id="ctrls" hidden>
   <button id="flip" type="button">Cambiar cámara</button>
-  <label class="btn">Probar con foto<input id="photoIn" type="file" accept="image/*"></label>
-  <button id="cfg" type="button">Imágenes</button>
+  <label for="photoIn" class="btn">Probar con foto</label>
+  <button id="cfg" type="button">Gestos</button>
+  <button id="guide" type="button">Guía: sí</button>
   <select id="camSel" aria-label="Elegir cámara" hidden></select>
   <label id="zoomWrap" class="btn" hidden>Zoom <input id="zoom" type="range"></label>
 </nav>
 
-<section id="sheet" aria-label="Personalizar imágenes">
-  <h3>Imagen para cada pose</h3>
-  <p>Toca "Cambiar" para usar una foto o imagen tuya. Se guarda en este navegador.</p>
+<section id="sheet" aria-label="Personalizar gestos">
+  <h3>Gestos e imágenes</h3>
+  <p>Activa solo los gestos que quieras usar (menos gestos = menos confusiones). "Cambiar" usa una imagen tuya; se guarda en este navegador.</p>
   <div id="list"></div>
   <p style="margin-top:12px"><button id="close" type="button" class="pri">Listo</button></p>
 </section>
 
 <section id="intro">
-  <div>
-    <h2>Haz una pose y aparece una imagen</h2>
-    <p>La cámara detecta tu cuerpo en tiempo real. Aléjate hasta que se vean tu cabeza, hombros y cintura.</p>
-    <ul id="poseList"></ul>
-    <button id="start" class="pri" type="button">Activar cámara</button>
+  <div class="box">
+    <h2>Haz un gesto y aparece una imagen</h2>
+    <p>Pensado para la cámara frontal a distancia de selfie: cara, manos y hombros.</p>
+    <div id="poseList"></div>
+    <div class="acts2">
+      <button id="start" class="pri" type="button">Activar cámara</button>
+      <label for="photoIn" class="btn">Probar con foto</label>
+    </div>
     <p id="msg"></p>
   </div>
 </section>
 
 <script type="module">
 const LIB="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-let PoseLandmarker,FilesetResolver,DrawingUtils;
+let V=null;
 try{
  console.info("Cargando librería MediaPipe…");
- ({PoseLandmarker,FilesetResolver,DrawingUtils}=await import(LIB));
+ V=await import(LIB);
  console.info("Librería MediaPipe cargada");
 }catch(e){
  console.error("No se pudo cargar MediaPipe desde "+LIB,e);
  document.getElementById("msg").textContent="No se pudo cargar la librería de detección. Toca \"Log\" para ver el detalle.";
 }
-if(PoseLandmarker){
+if(V){
+const {FaceLandmarker,GestureRecognizer,FilesetResolver,DrawingUtils}=V;
 const WASM="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const MODELS=[
- ["full","https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"],
- ["lite","https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"]
-];
-const HOLD=6; // frames seguidos que debe mantenerse una pose antes de cambiar la imagen
+const FACE_MODEL="https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const HAND_MODEL="https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
+const HOLD=5; // frames seguidos con el mismo gesto antes de cambiar la imagen
+
+// Umbrales (0 a 1, salvo tilt en grados). Súbelos si hay falsos positivos, bájalos si cuesta activar.
+const T={gesture:.6,jaw:.5,pucker:.6,puff:.45,frown:.45,smile:.55,blink:.6,winkOpen:.3,tilt:18,
+         punchGrow:1.45,punchMs:400,punchHold:1200};
 
 const $=id=>document.getElementById(id);
 const video=$("video"),photo=$("photo"),canvas=$("overlay"),ctx=canvas.getContext("2d");
 const status=t=>$("status").textContent=t;
 
-// ---------- Imágenes por defecto (SVG) ----------
-const art=(bg,fg,inner,txt)=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(
- `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" rx="36" fill="${bg}"/><g fill="${fg}" stroke="${fg}">${inner}</g><text x="100" y="186" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="26" fill="${fg}" stroke="none">${txt}</text></svg>`);
-
-const POSES=[
- {id:"up",name:"Brazos arriba",hint:"Ambas manos sobre la cabeza",
-  def:art("#ff7a1a","#fff",`<path stroke="none" d="M65 30h70v32a35 35 0 0 1-70 0z"/><path fill="none" stroke-width="8" d="M65 40H48a20 20 0 0 0 20 32M135 40h17a20 20 0 0 1-20 32"/><rect stroke="none" x="92" y="96" width="16" height="24"/><rect stroke="none" x="68" y="120" width="64" height="16" rx="4"/>`,"¡Gol!")},
- {id:"wave",name:"Una mano arriba",hint:"Solo una mano sobre la cabeza",
-  def:art("#13a8a0","#fff",`<g stroke="none"><rect x="68" y="72" width="64" height="74" rx="24"/><rect x="70" y="34" width="14" height="56" rx="7"/><rect x="88" y="24" width="14" height="62" rx="7"/><rect x="106" y="28" width="14" height="60" rx="7"/><rect x="124" y="42" width="13" height="50" rx="6.5"/><rect x="44" y="84" width="14" height="46" rx="7" transform="rotate(-40 51 107)"/></g>`,"¡Hola!")},
- {id:"t",name:"Pose T",hint:"Brazos estirados a los lados",
-  def:art("#2f6fe4","#fff",`<path stroke="none" d="M100 20c7 0 10 8 10 16v32l54 30v15l-54-14v30l16 12v11l-26-7-26 7v-11l16-12v-30l-54 14V98l54-30V36c0-8 3-16 10-16z"/>`,"¡A volar!")},
- {id:"cross",name:"Brazos cruzados",hint:"Cruza los brazos frente al pecho",
-  def:art("#ffd23f","#1a1a1a",`<path fill="none" stroke-width="24" stroke-linecap="round" d="M58 38l84 100M142 38l-84 100"/>`,"¡Alto!")},
- {id:"hips",name:"Manos en la cintura",hint:"Manos en la cadera, codos hacia afuera",
-  def:art("#d7263d","#fff",`<polygon stroke="none" points="100,18 121,68 174,70 132,103 147,154 100,125 53,154 68,103 26,70 79,68"/>`,"¡Poder!")}
+// ---------- Gestos e imágenes por defecto ----------
+const art=(bg,fg,emo,txt)=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(
+ `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" rx="36" fill="${bg}"/><text x="100" y="122" text-anchor="middle" font-size="100" font-family="'Noto Color Emoji','Apple Color Emoji','Segoe UI Emoji',sans-serif">${emo}</text><text x="100" y="184" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="800" font-size="26" fill="${fg}">${txt}</text></svg>`);
+// [grupo, id, nombre, cómo hacerlo, emoji, fondo, color texto, texto]
+const G=[
+ ["Manos","punch","Golpe","Puño cerrado, llévalo rápido hacia la cámara","👊","#d7263d","#fff","¡Pum!"],
+ ["Manos","bothUp","Dos manos arriba","Ambas manos sobre la cabeza","🙌","#ff7a1a","#fff","¡Gol!"],
+ ["Manos","handUp","Mano arriba","Una mano sobre la cabeza","🙋","#13a8a0","#fff","¡Yo!"],
+ ["Manos","fist","Puño","Muestra el puño cerrado","✊","#e85d04","#fff","¡Fuerza!"],
+ ["Manos","thumbUp","Pulgar arriba","Like con el pulgar","👍","#2f6fe4","#fff","¡Bien!"],
+ ["Manos","thumbDown","Pulgar abajo","Pulgar hacia abajo","👎","#4a4f5a","#fff","Nop"],
+ ["Manos","victory","Paz","Índice y medio en V","✌️","#3a86ff","#fff","¡Paz!"],
+ ["Manos","rock","Rock","Índice, meñique y pulgar","🤟","#1d1f24","#fff","¡Rock!"],
+ ["Manos","point","Apuntar arriba","Índice hacia arriba","☝️","#ffd23f","#1a1a1a","¡Idea!"],
+ ["Manos","palm","Mano abierta","Palma abierta frente a la cámara","✋","#06a77d","#fff","¡Hola!"],
+ ["Cara","mouth","Boca abierta","Abre bien la boca","😮","#ffb703","#1a1a1a","¡Wow!"],
+ ["Cara","kiss","Beso","Labios hacia adelante","😘","#ff5d8f","#fff","¡Muak!"],
+ ["Cara","puff","Mejillas infladas","Infla las mejillas","🐡","#4cc9f0","#1a1a1a","¡Puff!"],
+ ["Cara","wink","Guiño","Cierra un solo ojo","😉","#8ecae6","#1a1a1a","¡Ey!"],
+ ["Cara","frown","Ceño fruncido","Junta y baja las cejas","😠","#c1121f","#fff","¡Grr!"],
+ ["Cara","smile","Sonrisa","Sonríe mostrando los dientes","😁","#fb8500","#fff","¡Feliz!"],
+ ["Cara","eyesClosed","Ojos cerrados","Cierra ambos ojos","😌","#457b9d","#fff","Zen"],
+ ["Cara","tilt","Cabeza ladeada","Inclina la cabeza hacia un hombro","🤔","#6c757d","#fff","¿Mmm?"]
 ];
+const POSES=G.map(([group,id,name,hint,emo,bg,fg,txt])=>({group,id,name,hint,def:art(bg,fg,emo,txt)}));
 const byId=Object.fromEntries(POSES.map(p=>[p.id,p]));
 
-const store={
- get(id){try{return localStorage.getItem("poseimg:"+id)}catch{return null}},
- set(id,v){try{v?localStorage.setItem("poseimg:"+id,v):localStorage.removeItem("poseimg:"+id);return true}catch{return false}}
+const ls={
+ get(k){try{return localStorage.getItem(k)}catch{return null}},
+ set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);return true}catch{return false}}
 };
-const imgFor=id=>store.get(id)||byId[id].def;
+const imgFor=id=>ls.get("gestimg:"+id)||byId[id].def;
+const isOn=id=>ls.get("gestoff:"+id)!=="1";
 
-$("poseList").innerHTML=POSES.map(p=>`<li><b>${p.name}</b> · ${p.hint}</li>`).join("");
+$("poseList").innerHTML=["Manos","Cara"].map(g=>`<h4>${g}</h4><p class="chips">${POSES.filter(p=>p.group===g).map(p=>`<span>${p.name}</span>`).join("")}</p>`).join("");
 
-// ---------- Clasificador de poses ----------
-// Landmarks MediaPipe: 0 nariz, 11/12 hombros, 13/14 codos, 15/16 muñecas, 23/24 caderas (izq/der de la persona)
-function classify(lm,w,h){
- // Un punto fuera del cuadro se considera "no visible" (el modelo lo inventa)
- const P=i=>{const p=lm[i],inside=p.x>-0.03&&p.x<1.03&&p.y>-0.03&&p.y<1.03;return{x:p.x*w,y:p.y*h,v:inside?(p.visibility??1):0}};
- const n=P(0),ls=P(11),rs=P(12),le=P(13),re=P(14),lw=P(15),rw=P(16),lh=P(23),rh=P(24);
- if(ls.v<0.5||rs.v<0.5) return null; // sin hombros no hay referencia
- const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
- const sw=d(ls,rs)||1;                 // ancho de hombros = escala del cuerpo
- const sy=(ls.y+rs.y)/2, mx=(ls.x+rs.x)/2;
- const headY=n.v>0.5?n.y:sy-0.8*sw;
-
- // Brazo arriba: muñeca sobre la cabeza, o (si la muñeca sale del cuadro) codo bien sobre el hombro
- const armUp=(wr,el,sh)=>(wr.v>0.5&&wr.y<headY-0.1*sw)||(el.v>0.5&&el.y<sh.y-0.3*sw&&(wr.v<=0.5||wr.y<el.y));
- const lu=armUp(lw,le,ls), ru=armUp(rw,re,rs);
- if(lu&&ru) return "up";
- if(lu!==ru) return "wave";
-
- // Pose T: codos a la altura de los hombros y abiertos; muñecas niveladas si se ven
- const level=(wr,el,sh)=>el.v>0.5&&Math.abs(el.y-sh.y)<0.45*sw&&(wr.v<=0.5||Math.abs(wr.y-sh.y)<0.6*sw);
- if(level(lw,le,ls)&&level(rw,re,rs)&&Math.abs(le.x-re.x)>1.7*sw) return "t";
-
- const hipsOk=lh.v>0.4&&rh.v>0.4;
- const hy=hipsOk?(lh.y+rh.y)/2:sy+1.6*sw;
- const ls_=Math.sign(ls.x-mx), rs_=Math.sign(rs.x-mx);
- const chest=p=>p.v>0.3&&p.y>sy-0.3*sw&&p.y<hy;
- if(Math.sign(lw.x-mx)===rs_&&Math.sign(rw.x-mx)===ls_&&chest(lw)&&chest(rw)) return "cross";
- if(hipsOk&&lw.v>0.3&&rw.v>0.3&&d(lw,lh)<0.75*sw&&d(rw,rh)<0.75*sw&&Math.abs(le.x-re.x)>1.4*sw) return "hips";
- return "none";
+// ---------- Clasificación: cara ----------
+function blend(fr){const o={};for(const c of fr?.faceBlendshapes?.[0]?.categories||[])o[c.categoryName]=c.score;return o}
+function faceExpr(fr,W,H){
+ const flm=fr?.faceLandmarks?.[0];if(!flm)return [];
+ const b=blend(fr),v=k=>b[k]||0,out=[];
+ const bl=v("eyeBlinkLeft"),br=v("eyeBlinkRight");
+ if(v("jawOpen")>T.jaw)out.push("mouth");
+ if(v("mouthPucker")>T.pucker)out.push("kiss");
+ if(v("cheekPuff")>T.puff)out.push("puff");
+ if((bl>T.blink&&br<T.winkOpen)||(br>T.blink&&bl<T.winkOpen))out.push("wink");
+ if((v("browDownLeft")+v("browDownRight"))/2>T.frown)out.push("frown");
+ if((v("mouthSmileLeft")+v("mouthSmileRight"))/2>T.smile)out.push("smile");
+ if(bl>T.blink&&br>T.blink)out.push("eyesClosed");
+ // Inclinación: ángulo de la línea entre las esquinas externas de los ojos (33 y 263)
+ const a=flm[33],c=flm[263];
+ if(Math.abs(Math.atan2((c.y-a.y)*H,(c.x-a.x)*W)*180/Math.PI)>T.tilt)out.push("tilt");
+ return out;
 }
 
-// Guía de encuadre: dice cómo ubicarse para que se vea el cuerpo
-function framing(lm,w){
- if(!lm) return "No te veo: ponte frente a la cámara";
- const vis=i=>{const p=lm[i];return (p.visibility??1)>0.5&&p.x>0&&p.x<1&&p.y>0&&p.y<1};
- if(!vis(11)||!vis(12)) return "Aléjate: no veo tus hombros";
- if(Math.abs(lm[11].x-lm[12].x)>0.42) return "Estás muy cerca: aléjate un paso";
- if(!vis(23)&&!vis(24)) return "Aléjate un poco: necesito ver tu cintura";
- return "";
-}
-const hint=$("hint");let hintT=0,hintMsg="";
-function setHint(m){
- const now=performance.now();
- if(m===hintMsg||now-hintT<400)return; // evita parpadeo
- hintMsg=m;hintT=now;hint.textContent=m;hint.hidden=!m;
+// ---------- Clasificación: manos ----------
+let fistHist=[];
+const bbox=L=>{let x0=1,x1=0,y0=1,y1=0;for(const p of L){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y)}return{x0,x1,y0,y1}};
+function handGesture(hr,flm,W,H,now,still){
+ const hands=(hr?.landmarks||[]).map((L,i)=>({L,g:hr.gestures?.[i]?.[0]}));
+ if(!hands.length){fistHist=[];return []}
+ const out=[];
+ // Golpe: un puño cuyo tamaño en pantalla crece rápido (se acerca a la cámara)
+ const fist=hands.find(h=>h.g?.categoryName==="Closed_Fist"&&h.g.score>T.gesture);
+ if(fist&&!still){
+  const b=bbox(fist.L),size=Math.hypot((b.x1-b.x0)*W,(b.y1-b.y0)*H);
+  fistHist.push({t:now,s:size});fistHist=fistHist.filter(e=>now-e.t<T.punchMs);
+  if(size/Math.min(...fistHist.map(e=>e.s))>T.punchGrow){fistHist=[];out.push("punch")}
+ }else if(!fist)fistHist=[];
+ // Mano arriba: dedos sobre la frente y muñeca sobre el mentón (sin cara: tercio superior del cuadro)
+ const top=flm?flm[10].y:0.33,chin=flm?flm[152].y:0.6;
+ const up=hands.filter(h=>Math.min(h.L[8].y,h.L[12].y)<top&&h.L[0].y<chin).length;
+ if(up>=2)out.push("bothUp");
+ if(up>=1)out.push("handUp");
+ const map={Closed_Fist:"fist",Thumb_Up:"thumbUp",Thumb_Down:"thumbDown",Victory:"victory",ILoveYou:"rock",Pointing_Up:"point",Open_Palm:"palm"};
+ for(const h of hands){const c=h.g;if(c&&c.score>T.gesture&&map[c.categoryName])out.push(map[c.categoryName])}
+ return out;
 }
 
 // ---------- Mostrar imagen ----------
 const show=$("show");
-let current="none",cand=null,count=0;
+let current="none",cand=null,count=0,lockUntil=0;
 function render(k){
- if(k==="none"||k===null){show.style.display="none";return}
+ if(!k||k==="none"){show.style.display="none";return}
  $("showImg").src=imgFor(k);
  $("showTxt").textContent=byId[k].name;
  show.style.display="block";
  show.classList.remove("pop");void show.offsetWidth;show.classList.add("pop");
 }
-function handle(k,instant){
- if(instant){current=k;render(k);return}
+function decide(k,now,instant){
+ if(instant){current=k;cand=null;count=0;render(k);return}
+ if(k==="punch"){current=k;render(k);lockUntil=now+T.punchHold;cand=null;count=0;return}
+ if(now<lockUntil)return; // el golpe se mantiene un momento en pantalla
  if(k===cand)count++;else{cand=k;count=1}
  if(count>=HOLD&&k!==current){current=k;render(k)}
 }
 
-// ---------- Dibujo del esqueleto ----------
+// ---------- Guía de encuadre ----------
+function framing(flm){
+ if(!flm)return "No veo tu cara: mírate en la pantalla";
+ let x0=1,x1=0;for(const p of flm){if(p.x<x0)x0=p.x;if(p.x>x1)x1=p.x}
+ if(x1-x0>0.75)return "Estás muy cerca: aleja un poco el celular";
+ if(x1-x0<0.14)return "Acércate un poco a la cámara";
+ return "";
+}
+const hint=$("hint");let hintT=0,hintMsg="";
+function setHint(m){
+ const now=performance.now();
+ if(m===hintMsg||now-hintT<400)return;
+ hintMsg=m;hintT=now;hint.textContent=m;hint.hidden=!m;
+}
+function clearHint(){hintMsg="";hint.hidden=true}
+
+// ---------- Dibujo ----------
 const du=new DrawingUtils(ctx);
-function draw(res,w,h){
- if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
- ctx.clearRect(0,0,w,h);
- for(const L of res.landmarks||[]){
-  du.drawConnectors(L,PoseLandmarker.POSE_CONNECTIONS,{color:"#ff5a5f",lineWidth:5});
-  du.drawLandmarks(L,{radius:4,color:"#ffffff",lineWidth:1});
+let showGuide=ls.get("guide")!=="0";
+const FACE_SETS=[[FaceLandmarker.FACE_LANDMARKS_FACE_OVAL,"#ffffff80"],[FaceLandmarker.FACE_LANDMARKS_LEFT_EYEBROW,"#ff5a5f"],[FaceLandmarker.FACE_LANDMARKS_RIGHT_EYEBROW,"#ff5a5f"],[FaceLandmarker.FACE_LANDMARKS_LEFT_EYE,"#ffffffd0"],[FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE,"#ffffffd0"],[FaceLandmarker.FACE_LANDMARKS_LIPS,"#ff5a5f"]];
+function draw(fr,hr,W,H){
+ if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
+ ctx.clearRect(0,0,W,H);
+ if(!showGuide)return;
+ const lw=Math.max(2,W/320);
+ for(const L of fr?.faceLandmarks||[])for(const [set,color] of FACE_SETS)du.drawConnectors(L,set,{color,lineWidth:lw});
+ for(const L of hr?.landmarks||[]){
+  du.drawConnectors(L,GestureRecognizer.HAND_CONNECTIONS,{color:"#ffd23f",lineWidth:lw*1.6});
+  du.drawLandmarks(L,{radius:lw*1.4,color:"#ffffff",lineWidth:1});
  }
 }
 
-// ---------- Modelo ----------
-let lm=null,mode=null;
-async function loadModel(){
- if(lm)return;
- status("Cargando modelo…");
+// ---------- Modelos ----------
+let face=null,hands=null,mode=null;
+async function create(Task,url,extra,name,fs){
+ for(const d of ["GPU","CPU"]){
+  try{
+   console.info(`Cargando ${name} (${d})…`);
+   const t=await Task.createFromOptions(fs,{baseOptions:{modelAssetPath:url,delegate:d},runningMode:"VIDEO",...extra});
+   console.info(`${name} listo en ${d}`);return t;
+  }catch(e){console.warn(`Falló ${name} en ${d}:`,e)}
+ }
+ throw new Error("No se pudo cargar el "+name);
+}
+async function loadModels(){
+ if(face&&hands)return;
+ status("Cargando modelos…");
  console.info("Cargando runtime WASM…");
  const fs=await FilesetResolver.forVisionTasks(WASM);
- const opts=(url,d)=>({baseOptions:{modelAssetPath:url,delegate:d},runningMode:"VIDEO",numPoses:1});
- for(const [name,url] of MODELS){
-  for(const d of ["GPU","CPU"]){
-   try{
-    console.info(`Cargando modelo ${name} (${d})…`);
-    lm=await PoseLandmarker.createFromOptions(fs,opts(url,d));
-    mode="VIDEO";console.info(`Modelo listo: ${name} en ${d}`);return;
-   }catch(e){console.warn(`Falló modelo ${name} en ${d}:`,e)}
-  }
- }
- throw new Error("No se pudo cargar ningún modelo de poses");
+ face=face||await create(FaceLandmarker,FACE_MODEL,{numFaces:1,outputFaceBlendshapes:true},"modelo de cara",fs);
+ hands=hands||await create(GestureRecognizer,HAND_MODEL,{numHands:2},"modelo de manos",fs);
+ mode="VIDEO";
 }
-async function setMode(m){if(mode!==m){await lm.setOptions({runningMode:m});mode=m}}
+async function setMode(m){if(mode!==m){await face.setOptions({runningMode:m});await hands.setOptions({runningMode:m});mode=m}}
 
 // ---------- Cámara ----------
-let stream=null,facing="user",deviceId=null,raf=0,lastT=-1,frames=0,fpsT=performance.now();
-function stopCam(){cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null}
+let stream=null,facing="user",deviceId=null,raf=0,lastT=-1,frames=0,fpsT=performance.now(),wake=null;
+let tick=0,lastFace=null,lastHands=null,faceC=[],handC=[];
+function stopCam(){
+ cancelAnimationFrame(raf);raf=0;
+ stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
+ wake?.release?.().catch(()=>{});wake=null;
+}
 async function startCam(){
  if(!navigator.mediaDevices?.getUserMedia)
   throw new Error("Este navegador no da acceso a la cámara aquí. Abre la página desde una dirección https:// (no como archivo local).");
  stopCam();
- // 4:3 usa todo el sensor (16:9 recorta el campo visual); en vertical se pide 3:4
  const portrait=innerHeight>innerWidth;
  const v={width:{ideal:portrait?960:1280},height:{ideal:portrait?1280:960},aspectRatio:{ideal:portrait?3/4:4/3},zoom:true};
  if(deviceId)v.deviceId={exact:deviceId};else v.facingMode=facing;
@@ -343,8 +401,8 @@ async function startCam(){
  const m=st.facingMode?st.facingMode==="user":(deviceId?/front|frontal|user/i.test(track.label):facing==="user");
  video.classList.toggle("mirror",m);canvas.classList.toggle("mirror",m);
  await setMode("VIDEO");
- cand=null;count=0;
- try{await navigator.wakeLock?.request("screen")}catch{}
+ cand=null;count=0;lockUntil=0;fistHist=[];lastFace=lastHands=null;faceC=[];handC=[];
+ try{wake=await navigator.wakeLock?.request("screen")}catch{}
  loop();
 }
 async function listCams(cur){
@@ -365,36 +423,56 @@ function setupZoom(track){
  z.min=c.min;z.max=c.max;z.step=c.step||0.1;
  console.info(`Zoom disponible: ${c.min}x – ${c.max}x`);
  const apply=val=>track.applyConstraints({advanced:[{zoom:val}]}).catch(e=>console.warn("Zoom no aplicado:",e));
- apply(c.min); // parte en el zoom más abierto posible
- z.value=c.min;w.hidden=false;
+ apply(c.min);z.value=c.min;w.hidden=false;
  z.oninput=()=>apply(+z.value);
 }
+const pick=()=>[...handC,...faceC].find(isOn)||"none";
 function loop(){
+ if(!stream)return;
  if(video.readyState>=2&&video.currentTime!==lastT){
   lastT=video.currentTime;
-  const w=video.videoWidth,h=video.videoHeight;
-  let res;
-  try{res=lm.detectForVideo(video,performance.now())}
-  catch(e){console.error("Error al detectar en el video:",e);raf=requestAnimationFrame(loop);return}
-  draw(res,w,h);
-  const L=res.landmarks?.[0];
-  const k=L?classify(L,w,h):null;
-  handle(k??"none");
-  setHint(framing(L,w));
+  const W=video.videoWidth,H=video.videoHeight,now=performance.now();
+  // Se alternan los modelos (cara en un frame, manos en el siguiente) para no saturar el celular
+  try{
+   if(tick++%2===0){lastFace=face.detectForVideo(video,now);faceC=faceExpr(lastFace,W,H)}
+   else{lastHands=hands.recognizeForVideo(video,now);handC=handGesture(lastHands,lastFace?.faceLandmarks?.[0],W,H,now,false)}
+  }catch(e){console.error("Error al detectar:",e)}
+  draw(lastFace,lastHands,W,H);
+  decide(pick(),now,false);
+  setHint(framing(lastFace?.faceLandmarks?.[0]));
   frames++;
-  const now=performance.now();
   if(now-fpsT>1000){
-   const label=!L?"No te veo":k===null?"Aléjate un poco":current==="none"?"Sin pose":byId[current].name;
-   status(`${label} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
+   status(`${current==="none"?"Sin gesto":byId[current].name} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
   }
  }
  raf=requestAnimationFrame(loop);
 }
 
+// ---------- Entrar / salir ----------
+function enterView(){
+ $("intro").style.display="none";$("back").hidden=false;$("ctrls").hidden=false;
+ if(!history.state?.cam)history.pushState({cam:1},"");
+}
+function exitView(fromPop){
+ stopCam();
+ current="none";cand=null;count=0;render("none");clearHint();
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ photo.style.display="none";video.style.display="block";
+ $("sheet").classList.remove("open");
+ $("back").hidden=true;$("ctrls").hidden=true;$("intro").style.display="";
+ const b=$("start");b.disabled=false;b.textContent="Activar cámara";
+ status("Listo");console.info("Cámara cerrada");
+ if(!fromPop&&history.state?.cam)history.back();
+}
+$("back").onclick=()=>exitView(false);
+// El botón/gesto "atrás" del celular cierra la cámara en vez de salir de la página
+addEventListener("popstate",()=>{if($("intro").style.display==="none")exitView(true)});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream)console.info("Página en segundo plano")});
+
 // ---------- Eventos ----------
 $("start").onclick=async()=>{
  const b=$("start");b.disabled=true;b.textContent="Cargando…";$("msg").textContent="";
- try{await loadModel();await startCam();$("intro").style.display="none"}
+ try{await loadModels();await startCam();enterView()}
  catch(e){
   const t=e?.name==="NotAllowedError"?"Permiso de cámara denegado. Actívalo en la configuración del navegador.":
           e?.name==="NotFoundError"?"No se encontró ninguna cámara.":
@@ -408,33 +486,39 @@ $("camSel").onchange=async e=>{
  try{await startCam()}catch(err){console.error("No se pudo usar esa cámara:",err);status("No se pudo cambiar")}
 };
 $("flip").onclick=async()=>{
- deviceId=null;
- facing=facing==="user"?"environment":"user";
+ deviceId=null;facing=facing==="user"?"environment":"user";
  try{await startCam()}catch(e){console.error("No se pudo cambiar de cámara:",e);status("No se pudo cambiar")}
+};
+$("guide").textContent="Guía: "+(showGuide?"sí":"no");
+$("guide").onclick=()=>{
+ showGuide=!showGuide;ls.set("guide",showGuide?null:"0");
+ $("guide").textContent="Guía: "+(showGuide?"sí":"no");
+ if(!showGuide)ctx.clearRect(0,0,canvas.width,canvas.height);
 };
 $("photoIn").onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
  try{
-  await loadModel();stopCam();
+  status("Analizando foto…");
+  await loadModels();stopCam();
   photo.src=URL.createObjectURL(f);await photo.decode();
-  video.style.display="none";photo.style.display="block";
-  hintMsg="";hint.hidden=true;
+  video.style.display="none";photo.style.display="block";clearHint();
   video.classList.remove("mirror");canvas.classList.remove("mirror");
   await setMode("IMAGE");
-  const res=lm.detect(photo);
-  draw(res,photo.naturalWidth,photo.naturalHeight);
-  const L=res.landmarks?.[0];
-  const k=L?classify(L,photo.naturalWidth,photo.naturalHeight):null;
-  handle(k??"none",true);
-  status(!L?"No hay persona en la foto":k===null?"Cuerpo poco visible":k==="none"?"Sin pose reconocida":byId[k].name);
-  $("intro").style.display="none";
+  const W=photo.naturalWidth,H=photo.naturalHeight;
+  const fr=face.detect(photo),hr=hands.recognize(photo);
+  draw(fr,hr,W,H);
+  faceC=faceExpr(fr,W,H);handC=handGesture(hr,fr?.faceLandmarks?.[0],W,H,0,true);
+  const k=pick();decide(k,0,true);
+  status(k==="none"?(fr?.faceLandmarks?.length?"Sin gesto reconocido":"No hay cara en la foto"):byId[k].name);
+  console.info("Foto: gestos detectados = "+([...handC,...faceC].join(", ")||"ninguno"));
+  enterView();
  }catch(err){console.error("Error con la foto:",err);status("Error con la foto")}
  e.target.value="";
 };
 
-// ---------- Personalizar imágenes ----------
+// ---------- Personalizar gestos ----------
 function renderList(){
- $("list").innerHTML=POSES.map(p=>`<div class="row"><img src="${imgFor(p.id)}" alt=""><div><b>${p.name}</b><small>${p.hint}</small><div class="acts"><label class="btn">Cambiar<input type="file" accept="image/*" data-id="${p.id}"></label>${store.get(p.id)?`<button type="button" data-reset="${p.id}">Restaurar</button>`:""}</div></div></div>`).join("");
+ $("list").innerHTML=["Manos","Cara"].map(g=>`<h4 style="margin-top:12px;color:var(--muted);font-size:13px">${g}</h4>`+POSES.filter(p=>p.group===g).map(p=>`<div class="row${isOn(p.id)?"":" off"}"><img src="${imgFor(p.id)}" alt=""><div><b>${p.name}</b><small>${p.hint}</small><div class="acts"><label class="on"><input type="checkbox" data-on="${p.id}"${isOn(p.id)?" checked":""}> Activo</label><label class="btn">Cambiar<input type="file" accept="image/*" data-id="${p.id}"></label>${ls.get("gestimg:"+p.id)?`<button type="button" data-reset="${p.id}">Restaurar</button>`:""}</div></div></div>`).join("")).join("");
 }
 async function shrink(file,max=512){
  const img=new Image();img.src=URL.createObjectURL(file);await img.decode();
@@ -444,17 +528,21 @@ async function shrink(file,max=512){
  return c.toDataURL("image/png");
 }
 $("list").addEventListener("change",async e=>{
+ const on=e.target.dataset.on;
+ if(on){ls.set("gestoff:"+on,e.target.checked?null:"1");renderList();if(current===on&&!e.target.checked){current="none";render("none")}return}
  const id=e.target.dataset.id,f=e.target.files?.[0];if(!id||!f)return;
  const url=await shrink(f);
- if(!store.set(id,url)){byId[id].def=url;status("Imagen aplicada (no se pudo guardar)")}
+ if(!ls.set("gestimg:"+id,url)){byId[id].def=url;console.warn("No se pudo guardar la imagen (almacenamiento lleno); se usa solo en esta sesión")}
  renderList();if(current===id)render(id);
 });
 $("list").addEventListener("click",e=>{
  const id=e.target.dataset?.reset;if(!id)return;
- store.set(id,null);renderList();if(current===id)render(id);
+ ls.set("gestimg:"+id,null);renderList();if(current===id)render(id);
 });
 $("cfg").onclick=()=>{renderList();$("sheet").classList.add("open")};
 $("close").onclick=()=>$("sheet").classList.remove("open");
+
+window.__test={faceExpr,handGesture,T};
 window.__appReady=true;
 console.info("App lista. Toca \"Activar cámara\".");
 }
