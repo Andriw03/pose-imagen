@@ -69,7 +69,7 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 .l-error{color:#ff9a9a}.l-warn{color:#ffd27a}.l-info{color:#cfd3d8}
 </style>
 <script>
-window.APP_VERSION="v7";
+window.APP_VERSION="v8";
 /* Log en pantalla: se carga antes que todo para capturar cualquier error, incluso si falla la librería */
 (function(){
   var L=[],errs=0,box,list,btn;
@@ -156,6 +156,8 @@ header h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellips
 .acts3 .btn{background:#ffffff14}
 #zoomWrap input{width:140px;accent-color:var(--acc)}
 #scrim{position:fixed;inset:0;background:#0009;z-index:49}
+.acts3 button{background:#ffffff14}
+#vals{position:fixed;left:10px;bottom:calc(env(safe-area-inset-bottom) + 76px);z-index:40;margin:0;background:#000c;color:#fff;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;padding:8px 10px;border-radius:12px;pointer-events:none}
 #logBtn{bottom:calc(env(safe-area-inset-bottom) + 76px)}
 </style>
 
@@ -183,6 +185,7 @@ header h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellips
   <button id="guide" type="button">Guía: sí</button>
 </nav>
 
+<pre id="vals" hidden></pre>
 <div id="scrim" hidden></div>
 <section id="sheet" aria-label="Ajustes">
   <div class="shead"><h3>Ajustes</h3><button id="close" type="button" class="pri">Cerrar</button></div>
@@ -193,6 +196,12 @@ header h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellips
       <label id="zoomWrap" class="btn" hidden>Zoom <input id="zoom" type="range"></label>
       <label for="photoIn" class="btn">Probar con foto</label>
     </div>
+    <h4>Cara</h4>
+    <div class="acts3">
+      <button id="recal" type="button">Recalibrar cara neutra</button>
+      <button id="valsBtn" type="button">Ver valores: no</button>
+    </div>
+    <p class="note" style="margin-top:8px">La calibración ajusta la detección a tu cara (barba, forma de los labios, etc.). Hazla con la cara relajada, mirando a la cámara.</p>
     <h4>Gestos</h4>
     <p class="note">Activa solo los que quieras usar: menos gestos, menos confusiones. "Cambiar" usa una imagen tuya (se guarda en este navegador).</p>
     <div id="list"></div>
@@ -232,7 +241,8 @@ const HAND_MODEL="https://storage.googleapis.com/mediapipe-models/gesture_recogn
 const HOLD=5; // frames seguidos con el mismo gesto antes de cambiar la imagen
 
 // Umbrales (0 a 1, salvo tilt en grados). Súbelos si hay falsos positivos, bájalos si cuesta activar.
-const T={gesture:.6,jaw:.5,pucker:.6,puff:.45,frown:.45,smile:.55,blink:.6,winkOpen:.3,tilt:18,
+// Umbrales de cara = cuánto SUBE cada valor respecto de tu cara neutra (calibrada)
+const T={gesture:.6,jaw:.35,pucker:.35,puff:.3,frown:.3,smile:.35,blink:.45,winkOpen:.2,tilt:18,
          punchGrow:1.45,punchMs:400,punchHold:1200};
 
 const $=id=>document.getElementById(id);
@@ -276,14 +286,29 @@ const isOn=id=>ls.get("gestoff:"+id)!=="1";
 
 $("poseList").innerHTML=["Manos","Cara"].map(g=>`<h4>${g}</h4><p class="chips">${POSES.filter(p=>p.group===g).map(p=>`<span>${p.name}</span>`).join("")}</p>`).join("");
 
+// ---------- Calibración de cara neutra ----------
+const CALN=25;
+let base={};try{base=JSON.parse(ls.get("faceBase")||"{}")||{}}catch{base={}}
+let calib=null;
+function startCalib(){calib={n:0,sum:{}};console.info("Calibrando cara neutra…")}
+function calibStep(fr){
+ if(!fr?.faceBlendshapes?.length)return;
+ const b=blend(fr);for(const k in b)calib.sum[k]=(calib.sum[k]||0)+b[k];
+ if(++calib.n<CALN)return;
+ base={};for(const k in calib.sum)base[k]=calib.sum[k]/calib.n;
+ ls.set("faceBase",JSON.stringify(base));calib=null;
+ const top=Object.entries(base).filter(([k])=>!k.startsWith("_")).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>k+" "+v.toFixed(2)).join(", ");
+ console.info("Calibración lista. Valores base más altos: "+top);
+}
+
 // ---------- Clasificación: cara ----------
 function blend(fr){const o={};for(const c of fr?.faceBlendshapes?.[0]?.categories||[])o[c.categoryName]=c.score;return o}
 function faceExpr(fr,W,H){
  const flm=fr?.faceLandmarks?.[0];if(!flm)return [];
- const b=blend(fr),v=k=>b[k]||0,out=[];
+ const b=blend(fr),v=k=>Math.max(0,(b[k]||0)-(base[k]||0)),out=[];
  const bl=v("eyeBlinkLeft"),br=v("eyeBlinkRight");
  if(v("jawOpen")>T.jaw)out.push("mouth");
- if(v("mouthPucker")>T.pucker)out.push("kiss");
+ if(v("mouthPucker")>T.pucker&&v("jawOpen")<.15)out.push("kiss");
  if(v("cheekPuff")>T.puff)out.push("puff");
  if((bl>T.blink&&br<T.winkOpen)||(br>T.blink&&bl<T.winkOpen))out.push("wink");
  if((v("browDownLeft")+v("browDownRight"))/2>T.frown)out.push("frown");
@@ -434,7 +459,9 @@ async function startCam(){
  video.classList.toggle("mirror",m);canvas.classList.toggle("mirror",m);
  await setMode("VIDEO");
  cand=null;count=0;lockUntil=0;fistHist=[];lastFace=lastHands=null;faceC=[];handC=[];seenFace=false;stats.t=performance.now();
+ if(!Object.keys(base).length)startCalib();
  try{wake=await navigator.wakeLock?.request("screen")}catch{}
+ paintVals();
  loop();
 }
 async function listCams(cur){
@@ -475,7 +502,8 @@ function step(){
  if(tick++%2===0){
   if(!rebuilding)try{
    lastFace=face.detectForVideo(video,now);fails.face=0;
-   faceC=faceExpr(lastFace,W,H);
+   if(calib)calibStep(lastFace);
+   faceC=calib?[]:faceExpr(lastFace,W,H);
    stats.f++;if(lastFace?.faceLandmarks?.length){stats.fh++;if(!seenFace){seenFace=true;console.info("Primera cara detectada")}}
   }catch(e){onFail("face",e)}
  }else{
@@ -487,10 +515,12 @@ function step(){
  }
  try{draw(lastFace,lastHands,W,H)}catch(e){console.error("Error al dibujar la guía:",e)}
  decide(pick(),now,false);
- setHint(framing(lastFace?.faceLandmarks?.[0]));
+ const fm=framing(lastFace?.faceLandmarks?.[0]);
+ setHint(fm||(calib?`Calibrando: cara relajada mirando a la cámara (${Math.round(100*calib.n/CALN)}%)`:""));
+ if(showVals&&now-valsT>250){valsT=now;$("vals").textContent=valsText()}
  frames++;
  if(now-fpsT>1000){
-  status(`${current==="none"?"Sin gesto":byId[current].name} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
+  status(`${current==="none"?"Sin gesto":byId[current].name} · ${Math.round(frames*1000/(now-fpsT))} fps${delegate.face==="CPU"?" · CPU":""}`);frames=0;fpsT=now;
  }
  if(now-stats.t>3000){
   const pc=(a,b)=>b?Math.round(100*a/b)+"%":"–";
@@ -501,6 +531,15 @@ function step(){
   }
   stats.f=stats.fh=stats.h=stats.hh=0;stats.t=now;
  }
+}
+let showVals=ls.get("vals")==="1",valsT=0;
+const VNAMES={jawOpen:"boca",mouthPucker:"beso",cheekPuff:"mejillas",browDownLeft:"ceño izq",browDownRight:"ceño der",mouthSmileLeft:"sonrisa izq",mouthSmileRight:"sonrisa der",eyeBlinkLeft:"ojo izq",eyeBlinkRight:"ojo der"};
+function valsText(){
+ const b=blend(lastFace);
+ if(!lastFace?.faceLandmarks?.length)return "sin cara";
+ const rows=Object.entries(VNAMES).map(([k,n])=>`${n.padEnd(11)} ${(b[k]||0).toFixed(2)}  +${Math.max(0,(b[k]||0)-(base[k]||0)).toFixed(2)}`);
+ const g=(lastHands?.gestures||[]).map(x=>x[0]?`${x[0].categoryName} ${x[0].score.toFixed(2)}`:"").filter(Boolean).join(", ")||"–";
+ return `valor  +sobre tu base\n${rows.join("\n")}\nmanos: ${g}\ncara: ${delegate.face} · manos: ${delegate.hands}`;
 }
 function loop(){
  if(!stream)return;
@@ -522,6 +561,7 @@ function exitView(fromPop){
  $("sheet").classList.remove("open");$("scrim").hidden=true;
  $("back").hidden=true;$("ctrls").hidden=true;$("intro").style.display="";
  const b=$("start");b.disabled=false;b.textContent="Activar cámara";
+ $("vals").hidden=true;
  status("Listo");console.info("Cámara cerrada");
  if(!fromPop&&depth)history.go(-depth);
 }
@@ -612,6 +652,9 @@ function closeSheet(fromPop){
  if(!fromPop&&history.state?.sheet)history.back();
 }
 $("cfg").onclick=openSheet;
+$("recal").onclick=()=>{closeSheet(false);if(stream){startCalib()}else{console.warn("Activa la cámara para calibrar")}};
+const paintVals=()=>{$("valsBtn").textContent="Ver valores: "+(showVals?"sí":"no");$("vals").hidden=!showVals||!stream};
+$("valsBtn").onclick=()=>{showVals=!showVals;ls.set("vals",showVals?"1":null);paintVals()};
 $("close").onclick=()=>closeSheet(false);
 $("scrim").onclick=()=>closeSheet(false);
 
