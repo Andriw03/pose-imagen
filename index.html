@@ -16,7 +16,7 @@ button:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offs
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 #stage{position:fixed;inset:0;background:#000}
-#video,#photo,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#video,#photo,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #photo{display:none}
 .mirror{transform:scaleX(-1)}
 
@@ -40,7 +40,7 @@ header h1{font-size:18px;font-weight:800}
 #msg{color:#ffb4b4;font-size:14px;margin-top:14px}
 
 nav{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(env(safe-area-inset-bottom) + 14px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center;background:linear-gradient(#0000,#000b)}
-nav input[type=file],#sheet input{display:none}
+nav input[type=file],#sheet input[type=file]{display:none}
 nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;padding:12px 14px;min-height:44px;background:var(--card);color:var(--ink);max-width:70vw}
 #zoomWrap input{width:120px;accent-color:var(--acc)}
 #hint{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translateX(-50%);background:var(--acc);color:#fff;padding:10px 16px;border-radius:999px;font-weight:700;font-size:15px;max-width:92vw;text-align:center;box-shadow:0 4px 16px #0007}
@@ -142,6 +142,19 @@ header h1{flex:1}
 .row input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);vertical-align:middle}
 .row .on{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
 .row.off img{opacity:.35}
+header h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sheet{display:flex;flex-direction:column;max-height:78vh;padding:0;overflow:hidden;z-index:50}
+.shead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #ffffff1a}
+.shead h3{margin:0}
+.sbody{overflow:auto;padding:4px 16px calc(env(safe-area-inset-bottom) + 20px)}
+.sbody h4{font-size:13px;color:var(--muted);font-weight:600;margin:14px 0 8px}
+.sbody .note{color:var(--muted);font-size:14px;margin-bottom:6px}
+.acts3{display:flex;flex-wrap:wrap;gap:8px}
+.acts3 select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;padding:12px 14px;min-height:44px;background:#ffffff14;color:var(--ink);max-width:100%}
+.acts3 .btn{background:#ffffff14}
+#zoomWrap input{width:140px;accent-color:var(--acc)}
+#scrim{position:fixed;inset:0;background:#0009;z-index:49}
+#logBtn{bottom:calc(env(safe-area-inset-bottom) + 76px)}
 </style>
 
 <div id="stage">
@@ -152,7 +165,7 @@ header h1{flex:1}
 
 <header>
   <button id="back" type="button" hidden>← Salir</button>
-  <h1>Gestos a imagen</h1>
+  <h1>Gestos</h1>
   <span id="status">Listo</span>
 </header>
 
@@ -164,18 +177,24 @@ header h1{flex:1}
 
 <nav id="ctrls" hidden>
   <button id="flip" type="button">Cambiar cámara</button>
-  <label for="photoIn" class="btn">Probar con foto</label>
-  <button id="cfg" type="button">Gestos</button>
+  <button id="cfg" type="button">Ajustes</button>
   <button id="guide" type="button">Guía: sí</button>
-  <select id="camSel" aria-label="Elegir cámara" hidden></select>
-  <label id="zoomWrap" class="btn" hidden>Zoom <input id="zoom" type="range"></label>
 </nav>
 
-<section id="sheet" aria-label="Personalizar gestos">
-  <h3>Gestos e imágenes</h3>
-  <p>Activa solo los gestos que quieras usar (menos gestos = menos confusiones). "Cambiar" usa una imagen tuya; se guarda en este navegador.</p>
-  <div id="list"></div>
-  <p style="margin-top:12px"><button id="close" type="button" class="pri">Listo</button></p>
+<div id="scrim" hidden></div>
+<section id="sheet" aria-label="Ajustes">
+  <div class="shead"><h3>Ajustes</h3><button id="close" type="button" class="pri">Cerrar</button></div>
+  <div class="sbody">
+    <h4>Cámara</h4>
+    <div class="acts3">
+      <select id="camSel" aria-label="Elegir cámara" hidden></select>
+      <label id="zoomWrap" class="btn" hidden>Zoom <input id="zoom" type="range"></label>
+      <label for="photoIn" class="btn">Probar con foto</label>
+    </div>
+    <h4>Gestos</h4>
+    <p class="note">Activa solo los que quieras usar: menos gestos, menos confusiones. "Cambiar" usa una imagen tuya (se guarda en este navegador).</p>
+    <div id="list"></div>
+  </div>
 </section>
 
 <section id="intro">
@@ -347,24 +366,33 @@ function draw(fr,hr,W,H){
 }
 
 // ---------- Modelos ----------
-let face=null,hands=null,mode=null;
-async function create(Task,url,extra,name,fs){
- for(const d of ["GPU","CPU"]){
+let face=null,hands=null,mode=null,FS=null;const delegate={face:null,hands:null};
+async function create(Task,url,extra,name,fs,key,ds=["GPU","CPU"]){
+ for(const d of ds){
   try{
    console.info(`Cargando ${name} (${d})…`);
    const t=await Task.createFromOptions(fs,{baseOptions:{modelAssetPath:url,delegate:d},runningMode:"VIDEO",...extra});
-   console.info(`${name} listo en ${d}`);return t;
+   console.info(`${name} listo en ${d}`);delegate[key]=d;return t;
   }catch(e){console.warn(`Falló ${name} en ${d}:`,e)}
  }
  throw new Error("No se pudo cargar el "+name);
+}
+const FACE_OPTS={numFaces:1,outputFaceBlendshapes:true},HAND_OPTS={numHands:2};
+async function rebuildCPU(key){
+ console.warn(`Recreando el modelo de ${key==="face"?"cara":"manos"} en CPU…`);
+ const t=key==="face"?await create(FaceLandmarker,FACE_MODEL,FACE_OPTS,"modelo de cara",FS,key,["CPU"])
+                     :await create(GestureRecognizer,HAND_MODEL,HAND_OPTS,"modelo de manos",FS,key,["CPU"]);
+ const old=key==="face"?face:hands;
+ if(key==="face")face=t;else hands=t;
+ try{old?.close()}catch{}
 }
 async function loadModels(){
  if(face&&hands)return;
  status("Cargando modelos…");
  console.info("Cargando runtime WASM…");
- const fs=await FilesetResolver.forVisionTasks(WASM);
- face=face||await create(FaceLandmarker,FACE_MODEL,{numFaces:1,outputFaceBlendshapes:true},"modelo de cara",fs);
- hands=hands||await create(GestureRecognizer,HAND_MODEL,{numHands:2},"modelo de manos",fs);
+ FS=FS||await FilesetResolver.forVisionTasks(WASM);
+ face=face||await create(FaceLandmarker,FACE_MODEL,FACE_OPTS,"modelo de cara",FS,"face");
+ hands=hands||await create(GestureRecognizer,HAND_MODEL,HAND_OPTS,"modelo de manos",FS,"hands");
  mode="VIDEO";
 }
 async function setMode(m){if(mode!==m){await face.setOptions({runningMode:m});await hands.setOptions({runningMode:m});mode=m}}
@@ -401,7 +429,7 @@ async function startCam(){
  const m=st.facingMode?st.facingMode==="user":(deviceId?/front|frontal|user/i.test(track.label):facing==="user");
  video.classList.toggle("mirror",m);canvas.classList.toggle("mirror",m);
  await setMode("VIDEO");
- cand=null;count=0;lockUntil=0;fistHist=[];lastFace=lastHands=null;faceC=[];handC=[];
+ cand=null;count=0;lockUntil=0;fistHist=[];lastFace=lastHands=null;faceC=[];handC=[];seenFace=false;stats.t=performance.now();
  try{wake=await navigator.wakeLock?.request("screen")}catch{}
  loop();
 }
@@ -427,25 +455,53 @@ function setupZoom(track){
  z.oninput=()=>apply(+z.value);
 }
 const pick=()=>[...handC,...faceC].find(isOn)||"none";
+const fails={face:0,hands:0},stats={f:0,fh:0,h:0,hh:0,t:performance.now()};let rebuilding=false,seenFace=false;
+function onFail(key,e){
+ console.error(`Error en el modelo de ${key==="face"?"cara":"manos"}:`,e);
+ if(++fails[key]>=3&&!rebuilding&&delegate[key]==="GPU"){
+  rebuilding=true;fails[key]=0;
+  rebuildCPU(key).catch(err=>console.error("No se pudo recrear en CPU:",err)).finally(()=>rebuilding=false);
+ }
+}
+function step(){
+ if(video.readyState<2||video.currentTime===lastT)return;
+ lastT=video.currentTime;
+ const W=video.videoWidth,H=video.videoHeight,now=performance.now();
+ // Se alternan los modelos (cara en un frame, manos en el siguiente) para no saturar el celular
+ if(tick++%2===0){
+  if(!rebuilding)try{
+   lastFace=face.detectForVideo(video,now);fails.face=0;
+   faceC=faceExpr(lastFace,W,H);
+   stats.f++;if(lastFace?.faceLandmarks?.length){stats.fh++;if(!seenFace){seenFace=true;console.info("Primera cara detectada")}}
+  }catch(e){onFail("face",e)}
+ }else{
+  if(!rebuilding)try{
+   lastHands=hands.recognizeForVideo(video,now);fails.hands=0;
+   handC=handGesture(lastHands,lastFace?.faceLandmarks?.[0],W,H,now,false);
+   stats.h++;if(lastHands?.landmarks?.length)stats.hh++;
+  }catch(e){onFail("hands",e)}
+ }
+ try{draw(lastFace,lastHands,W,H)}catch(e){console.error("Error al dibujar la guía:",e)}
+ decide(pick(),now,false);
+ setHint(framing(lastFace?.faceLandmarks?.[0]));
+ frames++;
+ if(now-fpsT>1000){
+  status(`${current==="none"?"Sin gesto":byId[current].name} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
+ }
+ if(now-stats.t>6000){
+  const pc=(a,b)=>b?Math.round(100*a/b)+"%":"–";
+  console.info(`Detección (últimos 6 s): cara en ${pc(stats.fh,stats.f)} de los frames · manos en ${pc(stats.hh,stats.h)} · video ${W}x${H} · cara ${delegate.face}, manos ${delegate.hands}`);
+  if(stats.f>30&&stats.fh===0&&delegate.face==="GPU"&&!rebuilding){
+   console.warn("El modelo de cara no detecta nada en GPU; se prueba en CPU");
+   rebuilding=true;rebuildCPU("face").catch(err=>console.error("No se pudo recrear en CPU:",err)).finally(()=>rebuilding=false);
+  }
+  stats.f=stats.fh=stats.h=stats.hh=0;stats.t=now;
+ }
+}
 function loop(){
  if(!stream)return;
- if(video.readyState>=2&&video.currentTime!==lastT){
-  lastT=video.currentTime;
-  const W=video.videoWidth,H=video.videoHeight,now=performance.now();
-  // Se alternan los modelos (cara en un frame, manos en el siguiente) para no saturar el celular
-  try{
-   if(tick++%2===0){lastFace=face.detectForVideo(video,now);faceC=faceExpr(lastFace,W,H)}
-   else{lastHands=hands.recognizeForVideo(video,now);handC=handGesture(lastHands,lastFace?.faceLandmarks?.[0],W,H,now,false)}
-  }catch(e){console.error("Error al detectar:",e)}
-  draw(lastFace,lastHands,W,H);
-  decide(pick(),now,false);
-  setHint(framing(lastFace?.faceLandmarks?.[0]));
-  frames++;
-  if(now-fpsT>1000){
-   status(`${current==="none"?"Sin gesto":byId[current].name} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
-  }
- }
- raf=requestAnimationFrame(loop);
+ try{step()}catch(e){console.error("Error en el ciclo de detección:",e)}
+ finally{if(stream)raf=requestAnimationFrame(loop)}
 }
 
 // ---------- Entrar / salir ----------
@@ -458,15 +514,19 @@ function exitView(fromPop){
  current="none";cand=null;count=0;render("none");clearHint();
  ctx.clearRect(0,0,canvas.width,canvas.height);
  photo.style.display="none";video.style.display="block";
- $("sheet").classList.remove("open");
+ const depth=history.state?.sheet?2:history.state?.cam?1:0;
+ $("sheet").classList.remove("open");$("scrim").hidden=true;
  $("back").hidden=true;$("ctrls").hidden=true;$("intro").style.display="";
  const b=$("start");b.disabled=false;b.textContent="Activar cámara";
  status("Listo");console.info("Cámara cerrada");
- if(!fromPop&&history.state?.cam)history.back();
+ if(!fromPop&&depth)history.go(-depth);
 }
 $("back").onclick=()=>exitView(false);
 // El botón/gesto "atrás" del celular cierra la cámara en vez de salir de la página
-addEventListener("popstate",()=>{if($("intro").style.display==="none")exitView(true)});
+addEventListener("popstate",()=>{
+ if(sheetOpen()){closeSheet(true);return}
+ if(!history.state?.cam&&$("intro").style.display==="none")exitView(true);
+});
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream)console.info("Página en segundo plano")});
 
 // ---------- Eventos ----------
@@ -497,6 +557,7 @@ $("guide").onclick=()=>{
 };
 $("photoIn").onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
+ closeSheet(false);
  try{
   status("Analizando foto…");
   await loadModels();stopCam();
@@ -539,8 +600,16 @@ $("list").addEventListener("click",e=>{
  const id=e.target.dataset?.reset;if(!id)return;
  ls.set("gestimg:"+id,null);renderList();if(current===id)render(id);
 });
-$("cfg").onclick=()=>{renderList();$("sheet").classList.add("open")};
-$("close").onclick=()=>$("sheet").classList.remove("open");
+const sheetOpen=()=>$("sheet").classList.contains("open");
+function openSheet(){renderList();$("sheet").classList.add("open");$("scrim").hidden=false;history.pushState({cam:1,sheet:1},"")}
+function closeSheet(fromPop){
+ if(!sheetOpen())return;
+ $("sheet").classList.remove("open");$("scrim").hidden=true;
+ if(!fromPop&&history.state?.sheet)history.back();
+}
+$("cfg").onclick=openSheet;
+$("close").onclick=()=>closeSheet(false);
+$("scrim").onclick=()=>closeSheet(false);
 
 window.__test={faceExpr,handGesture,T};
 window.__appReady=true;
