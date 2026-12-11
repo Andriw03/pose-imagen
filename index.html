@@ -8,6 +8,7 @@
 <style>
 :root{--bg:#0f1115;--ink:#f4f4f2;--acc:#ff5a5f;--muted:#a3a8b0;--card:#1c2027}
 *{box-sizing:border-box;margin:0;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 button,.btn{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;padding:12px 18px;min-height:44px;background:var(--card);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
@@ -15,7 +16,7 @@ button:focus-visible,.btn:focus-within{outline:3px solid var(--acc);outline-offs
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 #stage{position:fixed;inset:0;background:#000}
-#video,#photo,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#video,#photo,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #photo{display:none}
 .mirror{transform:scaleX(-1)}
 
@@ -39,7 +40,10 @@ header h1{font-size:18px;font-weight:800}
 #msg{color:#ffb4b4;font-size:14px;margin-top:14px}
 
 nav{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(env(safe-area-inset-bottom) + 14px);display:flex;flex-wrap:wrap;gap:8px;justify-content:center;background:linear-gradient(#0000,#000b)}
-nav input,#sheet input{display:none}
+nav input[type=file],#sheet input{display:none}
+nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;padding:12px 14px;min-height:44px;background:var(--card);color:var(--ink);max-width:70vw}
+#zoomWrap input{width:120px;accent-color:var(--acc)}
+#hint{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 68px);transform:translateX(-50%);background:var(--acc);color:#fff;padding:10px 16px;border-radius:999px;font-weight:700;font-size:15px;max-width:92vw;text-align:center;box-shadow:0 4px 16px #0007}
 
 #sheet{position:fixed;left:0;right:0;bottom:0;max-height:80vh;overflow:auto;background:var(--card);border-radius:22px 22px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px);transform:translateY(105%);transition:transform .25s}
 #sheet.open{transform:none}
@@ -138,12 +142,16 @@ nav input,#sheet input{display:none}
   <span id="status">Listo</span>
 </header>
 
+<div id="hint" hidden></div>
+
 <figure id="show"><img id="showImg" alt=""><p id="showTxt"></p></figure>
 
 <nav>
   <button id="flip" type="button">Cambiar cámara</button>
   <label class="btn">Probar con foto<input id="photoIn" type="file" accept="image/*"></label>
   <button id="cfg" type="button">Imágenes</button>
+  <select id="camSel" aria-label="Elegir cámara" hidden></select>
+  <label id="zoomWrap" class="btn" hidden>Zoom <input id="zoom" type="range"></label>
 </nav>
 
 <section id="sheet" aria-label="Personalizar imágenes">
@@ -176,7 +184,10 @@ try{
 }
 if(PoseLandmarker){
 const WASM="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
-const MODEL="https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+const MODELS=[
+ ["full","https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task"],
+ ["lite","https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"]
+];
 const HOLD=6; // frames seguidos que debe mantenerse una pose antes de cambiar la imagen
 
 const $=id=>document.getElementById(id);
@@ -212,25 +223,48 @@ $("poseList").innerHTML=POSES.map(p=>`<li><b>${p.name}</b> · ${p.hint}</li>`).j
 // ---------- Clasificador de poses ----------
 // Landmarks MediaPipe: 0 nariz, 11/12 hombros, 13/14 codos, 15/16 muñecas, 23/24 caderas (izq/der de la persona)
 function classify(lm,w,h){
- const P=i=>({x:lm[i].x*w,y:lm[i].y*h,v:lm[i].visibility ?? 1});
+ // Un punto fuera del cuadro se considera "no visible" (el modelo lo inventa)
+ const P=i=>{const p=lm[i],inside=p.x>-0.03&&p.x<1.03&&p.y>-0.03&&p.y<1.03;return{x:p.x*w,y:p.y*h,v:inside?(p.visibility??1):0}};
  const n=P(0),ls=P(11),rs=P(12),le=P(13),re=P(14),lw=P(15),rw=P(16),lh=P(23),rh=P(24);
- if([n,ls,rs].some(p=>p.v<0.5)) return null; // no se ve bien a la persona
+ if(ls.v<0.5||rs.v<0.5) return null; // sin hombros no hay referencia
  const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
  const sw=d(ls,rs)||1;                 // ancho de hombros = escala del cuerpo
  const sy=(ls.y+rs.y)/2, mx=(ls.x+rs.x)/2;
- const above=p=>p.y<n.y-0.1*sw;
+ const headY=n.v>0.5?n.y:sy-0.8*sw;
 
- if(above(lw)&&above(rw)) return "up";
- if((above(lw)&&rw.y>sy)||(above(rw)&&lw.y>sy)) return "wave";
- if(Math.abs(lw.y-ls.y)<0.5*sw&&Math.abs(rw.y-rs.y)<0.5*sw&&Math.abs(lw.x-rw.x)>2.4*sw) return "t";
+ // Brazo arriba: muñeca sobre la cabeza, o (si la muñeca sale del cuadro) codo bien sobre el hombro
+ const armUp=(wr,el,sh)=>(wr.v>0.5&&wr.y<headY-0.1*sw)||(el.v>0.5&&el.y<sh.y-0.3*sw&&(wr.v<=0.5||wr.y<el.y));
+ const lu=armUp(lw,le,ls), ru=armUp(rw,re,rs);
+ if(lu&&ru) return "up";
+ if(lu!==ru) return "wave";
+
+ // Pose T: codos a la altura de los hombros y abiertos; muñecas niveladas si se ven
+ const level=(wr,el,sh)=>el.v>0.5&&Math.abs(el.y-sh.y)<0.45*sw&&(wr.v<=0.5||Math.abs(wr.y-sh.y)<0.6*sw);
+ if(level(lw,le,ls)&&level(rw,re,rs)&&Math.abs(le.x-re.x)>1.7*sw) return "t";
 
  const hipsOk=lh.v>0.4&&rh.v>0.4;
  const hy=hipsOk?(lh.y+rh.y)/2:sy+1.6*sw;
  const ls_=Math.sign(ls.x-mx), rs_=Math.sign(rs.x-mx);
- const chest=p=>p.y>sy-0.3*sw&&p.y<hy;
+ const chest=p=>p.v>0.3&&p.y>sy-0.3*sw&&p.y<hy;
  if(Math.sign(lw.x-mx)===rs_&&Math.sign(rw.x-mx)===ls_&&chest(lw)&&chest(rw)) return "cross";
- if(hipsOk&&d(lw,lh)<0.75*sw&&d(rw,rh)<0.75*sw&&Math.abs(le.x-re.x)>1.4*sw) return "hips";
+ if(hipsOk&&lw.v>0.3&&rw.v>0.3&&d(lw,lh)<0.75*sw&&d(rw,rh)<0.75*sw&&Math.abs(le.x-re.x)>1.4*sw) return "hips";
  return "none";
+}
+
+// Guía de encuadre: dice cómo ubicarse para que se vea el cuerpo
+function framing(lm,w){
+ if(!lm) return "No te veo: ponte frente a la cámara";
+ const vis=i=>{const p=lm[i];return (p.visibility??1)>0.5&&p.x>0&&p.x<1&&p.y>0&&p.y<1};
+ if(!vis(11)||!vis(12)) return "Aléjate: no veo tus hombros";
+ if(Math.abs(lm[11].x-lm[12].x)>0.42) return "Estás muy cerca: aléjate un paso";
+ if(!vis(23)&&!vis(24)) return "Aléjate un poco: necesito ver tu cintura";
+ return "";
+}
+const hint=$("hint");let hintT=0,hintMsg="";
+function setHint(m){
+ const now=performance.now();
+ if(m===hintMsg||now-hintT<400)return; // evita parpadeo
+ hintMsg=m;hintT=now;hint.textContent=m;hint.hidden=!m;
 }
 
 // ---------- Mostrar imagen ----------
@@ -267,37 +301,73 @@ async function loadModel(){
  status("Cargando modelo…");
  console.info("Cargando runtime WASM…");
  const fs=await FilesetResolver.forVisionTasks(WASM);
- console.info("Cargando modelo de poses (GPU)…");
- const opts=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:"VIDEO",numPoses:1});
- try{lm=await PoseLandmarker.createFromOptions(fs,opts("GPU"))}
- catch(e){
-  console.warn("GPU no disponible, se usa CPU:",e);
-  lm=await PoseLandmarker.createFromOptions(fs,opts("CPU"));
+ const opts=(url,d)=>({baseOptions:{modelAssetPath:url,delegate:d},runningMode:"VIDEO",numPoses:1});
+ for(const [name,url] of MODELS){
+  for(const d of ["GPU","CPU"]){
+   try{
+    console.info(`Cargando modelo ${name} (${d})…`);
+    lm=await PoseLandmarker.createFromOptions(fs,opts(url,d));
+    mode="VIDEO";console.info(`Modelo listo: ${name} en ${d}`);return;
+   }catch(e){console.warn(`Falló modelo ${name} en ${d}:`,e)}
+  }
  }
- mode="VIDEO";
- console.info("Modelo listo");
+ throw new Error("No se pudo cargar ningún modelo de poses");
 }
 async function setMode(m){if(mode!==m){await lm.setOptions({runningMode:m});mode=m}}
 
 // ---------- Cámara ----------
-let stream=null,facing="user",raf=0,lastT=-1,frames=0,fpsT=performance.now();
+let stream=null,facing="user",deviceId=null,raf=0,lastT=-1,frames=0,fpsT=performance.now();
 function stopCam(){cancelAnimationFrame(raf);stream?.getTracks().forEach(t=>t.stop());stream=null}
 async function startCam(){
  if(!navigator.mediaDevices?.getUserMedia)
   throw new Error("Este navegador no da acceso a la cámara aquí. Abre la página desde una dirección https:// (no como archivo local).");
  stopCam();
- console.info("Pidiendo permiso de cámara ("+(facing==="user"?"frontal":"trasera")+")…");
- stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:640},height:{ideal:480}}});
+ // 4:3 usa todo el sensor (16:9 recorta el campo visual); en vertical se pide 3:4
+ const portrait=innerHeight>innerWidth;
+ const v={width:{ideal:portrait?960:1280},height:{ideal:portrait?1280:960},aspectRatio:{ideal:portrait?3/4:4/3},zoom:true};
+ if(deviceId)v.deviceId={exact:deviceId};else v.facingMode=facing;
+ console.info("Pidiendo cámara: "+(deviceId?"seleccionada":facing==="user"?"frontal":"trasera")+(portrait?" · vertical":" · horizontal"));
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:v})}
+ catch(e){
+  if(e?.name!=="OverconstrainedError"&&e?.name!=="TypeError")throw e;
+  console.warn("Restricciones no soportadas, reintentando simple:",e);
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:deviceId?{deviceId:{exact:deviceId}}:{facingMode:facing}});
+ }
  video.srcObject=stream;
  await video.play();
- console.info("Cámara activa: "+video.videoWidth+"x"+video.videoHeight);
+ const track=stream.getVideoTracks()[0],st=track.getSettings?.()||{};
+ console.info(`Cámara activa: ${video.videoWidth}x${video.videoHeight} · ${track.label||"sin nombre"}`);
  photo.style.display="none";video.style.display="block";
- const m=facing==="user";
+ setupZoom(track);
+ listCams(st.deviceId);
+ const m=st.facingMode?st.facingMode==="user":(deviceId?/front|frontal|user/i.test(track.label):facing==="user");
  video.classList.toggle("mirror",m);canvas.classList.toggle("mirror",m);
  await setMode("VIDEO");
  cand=null;count=0;
  try{await navigator.wakeLock?.request("screen")}catch{}
  loop();
+}
+async function listCams(cur){
+ try{
+  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+  console.info("Cámaras: "+devs.map(d=>d.label||"(sin nombre)").join(" | "));
+  const sel=$("camSel");
+  if(devs.length<2){sel.hidden=true;return}
+  sel.innerHTML="";
+  devs.forEach((d,i)=>{const o=document.createElement("option");o.value=d.deviceId;o.textContent=d.label||("Cámara "+(i+1));o.selected=d.deviceId===cur;sel.appendChild(o)});
+  sel.hidden=false;
+ }catch(e){console.warn("No se pudieron listar las cámaras:",e)}
+}
+function setupZoom(track){
+ const w=$("zoomWrap"),z=$("zoom");
+ const c=track.getCapabilities?.().zoom;
+ if(!c||c.max===c.min){w.hidden=true;return}
+ z.min=c.min;z.max=c.max;z.step=c.step||0.1;
+ console.info(`Zoom disponible: ${c.min}x – ${c.max}x`);
+ const apply=val=>track.applyConstraints({advanced:[{zoom:val}]}).catch(e=>console.warn("Zoom no aplicado:",e));
+ apply(c.min); // parte en el zoom más abierto posible
+ z.value=c.min;w.hidden=false;
+ z.oninput=()=>apply(+z.value);
 }
 function loop(){
  if(video.readyState>=2&&video.currentTime!==lastT){
@@ -310,6 +380,7 @@ function loop(){
   const L=res.landmarks?.[0];
   const k=L?classify(L,w,h):null;
   handle(k??"none");
+  setHint(framing(L,w));
   frames++;
   const now=performance.now();
   if(now-fpsT>1000){
@@ -332,7 +403,12 @@ $("start").onclick=async()=>{
   $("msg").textContent=t+" (toca \"Log\" para ver el detalle)";status("Error");b.disabled=false;b.textContent="Reintentar";
  }
 };
+$("camSel").onchange=async e=>{
+ deviceId=e.target.value;
+ try{await startCam()}catch(err){console.error("No se pudo usar esa cámara:",err);status("No se pudo cambiar")}
+};
 $("flip").onclick=async()=>{
+ deviceId=null;
  facing=facing==="user"?"environment":"user";
  try{await startCam()}catch(e){console.error("No se pudo cambiar de cámara:",e);status("No se pudo cambiar")}
 };
@@ -342,6 +418,7 @@ $("photoIn").onchange=async e=>{
   await loadModel();stopCam();
   photo.src=URL.createObjectURL(f);await photo.decode();
   video.style.display="none";photo.style.display="block";
+  hintMsg="";hint.hidden=true;
   video.classList.remove("mirror");canvas.classList.remove("mirror");
   await setMode("IMAGE");
   const res=lm.detect(photo);
