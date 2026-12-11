@@ -69,6 +69,7 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 .l-error{color:#ff9a9a}.l-warn{color:#ffd27a}.l-info{color:#cfd3d8}
 </style>
 <script>
+window.APP_VERSION="v7";
 /* Log en pantalla: se carga antes que todo para capturar cualquier error, incluso si falla la librería */
 (function(){
   var L=[],errs=0,box,list,btn;
@@ -117,6 +118,7 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
       if(a==="copy"){var txt=L.map(function(e){return "["+e.t+"] "+e.level+" "+e.msg+(e.n>1?" (x"+e.n+")":"")}).join("\n");
         (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(function(){add("info",["Log copiado al portapapeles"])},function(){add("warn",["No se pudo copiar automáticamente; mantén presionado el texto para copiarlo"])})}
     };
+    add("info",["Versión de la app: "+window.APP_VERSION]);
     add("info",["Página: "+location.href]);
     add("info",["HTTPS: "+(location.protocol==="https:")+" · Contexto seguro: "+window.isSecureContext+" · API de cámara: "+!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)]);
     add("info",["Navegador: "+navigator.userAgent]);
@@ -207,6 +209,7 @@ header h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellips
       <label for="photoIn" class="btn">Probar con foto</label>
     </div>
     <p id="msg"></p>
+    <p style="color:var(--muted);font-size:13px;margin-top:18px">Versión <span id="ver"></span></p>
   </div>
 </section>
 
@@ -235,6 +238,7 @@ const T={gesture:.6,jaw:.5,pucker:.6,puff:.45,frown:.45,smile:.55,blink:.6,winkO
 const $=id=>document.getElementById(id);
 const video=$("video"),photo=$("photo"),canvas=$("overlay"),ctx=canvas.getContext("2d");
 const status=t=>$("status").textContent=t;
+$("ver").textContent=window.APP_VERSION;
 
 // ---------- Gestos e imágenes por defecto ----------
 const art=(bg,fg,emo,txt)=>"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(
@@ -488,10 +492,10 @@ function step(){
  if(now-fpsT>1000){
   status(`${current==="none"?"Sin gesto":byId[current].name} · ${Math.round(frames*1000/(now-fpsT))} fps`);frames=0;fpsT=now;
  }
- if(now-stats.t>6000){
+ if(now-stats.t>3000){
   const pc=(a,b)=>b?Math.round(100*a/b)+"%":"–";
-  console.info(`Detección (últimos 6 s): cara en ${pc(stats.fh,stats.f)} de los frames · manos en ${pc(stats.hh,stats.h)} · video ${W}x${H} · cara ${delegate.face}, manos ${delegate.hands}`);
-  if(stats.f>30&&stats.fh===0&&delegate.face==="GPU"&&!rebuilding){
+  console.info(`Detección (últimos 3 s): cara en ${pc(stats.fh,stats.f)} de los frames · manos en ${pc(stats.hh,stats.h)} · video ${W}x${H} · cara ${delegate.face}, manos ${delegate.hands}`);
+  if(stats.f>15&&stats.fh===0&&delegate.face==="GPU"&&!rebuilding){
    console.warn("El modelo de cara no detecta nada en GPU; se prueba en CPU");
    rebuilding=true;rebuildCPU("face").catch(err=>console.error("No se pudo recrear en CPU:",err)).finally(()=>rebuilding=false);
   }
