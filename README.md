@@ -32,7 +32,6 @@ Prioridad: gestos de mano antes que expresiones de cara; el golpe se muestra al 
 1. Abre la página publicada en GitHub Pages desde el celular (requiere HTTPS para usar la cámara).
 2. Toca **Activar cámara** y acepta el permiso. **← Salir** (o el botón atrás del celular) cierra la cámara.
 3. En **Gestos** puedes activar/desactivar cada gesto y reemplazar su imagen por una propia (se guarda en el navegador).
-4. **Log** muestra el registro de carga y errores.
 
 ## Imágenes y configuración predefinidas
 
