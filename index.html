@@ -69,7 +69,7 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 .l-error{color:#ff9a9a}.l-warn{color:#ffd27a}.l-info{color:#cfd3d8}
 </style>
 <script>
-window.APP_VERSION="v10";
+window.APP_VERSION="v11";
 /* Log en pantalla: se carga antes que todo para capturar cualquier error, incluso si falla la librería */
 (function(){
   var L=[],errs=0,box,list,btn;
@@ -278,7 +278,13 @@ const G=[
  ["Cara","eyesClosed","Ojos cerrados","Cierra ambos ojos","😌","#457b9d","#fff","Zen"],
  ["Cara","tilt","Cabeza ladeada","Inclina la cabeza hacia un hombro","🤔","#6c757d","#fff","¿Mmm?"]
 ];
-const POSES=G.map(([group,id,name,hint,emo,bg,fg,txt])=>({group,id,name,hint,def:art(bg,fg,emo,txt)}));
+// Imágenes y configuración predefinidas (archivos en img/ del repo). Sin imagen propia se usa el emoji.
+const DEF_IMG={punch:"img/punch.jpg",fist:"img/punch.jpg",bothUp:"img/hands-up.jpg",handUp:"img/hands-up.jpg",
+ thumbUp:"img/thumb-up.jpg",thumbDown:"img/thumb-down.jpg",victory:"img/peace.jpg",
+ mouth:"img/mouth.jpg",kiss:"img/kiss.jpg",puff:"img/puff.jpg",wink:"img/wink.jpg",frown:"img/frown.jpg",
+ smile:"img/smile.jpg",eyesClosed:"img/eyes-closed.jpg",tilt:"img/tilt.jpg"};
+const DEF_OFF=new Set(["rock","point","palm"]); // desactivados por defecto
+const POSES=G.map(([group,id,name,hint,emo,bg,fg,txt])=>({group,id,name,hint,def:DEF_IMG[id]||art(bg,fg,emo,txt)}));
 const byId=Object.fromEntries(POSES.map(p=>[p.id,p]));
 
 const ls={
@@ -286,7 +292,7 @@ const ls={
  set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v);return true}catch{return false}}
 };
 const imgFor=id=>ls.get("gestimg:"+id)||byId[id].def;
-const isOn=id=>ls.get("gestoff:"+id)!=="1";
+const isOn=id=>{const v=ls.get("gestoff:"+id);return v==null?!DEF_OFF.has(id):v!=="1"}; // "1" apagado, "0" encendido, sin valor = predefinido
 
 $("poseList").innerHTML=["Manos","Cara"].map(g=>`<h4>${g}</h4><p class="chips">${POSES.filter(p=>p.group===g).map(p=>`<span>${p.name}</span>`).join("")}</p>`).join("");
 
@@ -711,7 +717,7 @@ async function shrink(file,max=512){
 }
 $("list").addEventListener("change",async e=>{
  const on=e.target.dataset.on;
- if(on){ls.set("gestoff:"+on,e.target.checked?null:"1");renderList();if(current===on&&!e.target.checked){current="none";render("none")}return}
+ if(on){ls.set("gestoff:"+on,e.target.checked?"0":"1");renderList();if(current===on&&!e.target.checked){current="none";render("none")}return}
  const id=e.target.dataset.id,f=e.target.files?.[0];if(!id||!f)return;
  const url=await shrink(f);
  if(!ls.set("gestimg:"+id,url)){byId[id].def=url;console.warn("No se pudo guardar la imagen (almacenamiento lleno); se usa solo en esta sesión")}
@@ -741,6 +747,7 @@ $("close").onclick=()=>closeSheet(false);
 $("scrim").onclick=()=>closeSheet(false);
 
 window.__test={faceExpr,handGesture,T};
+POSES.forEach(p=>{const i=new Image();i.src=imgFor(p.id)}); // precarga para que aparezcan al instante
 window.__appReady=true;
 console.info("App lista. Toca \"Activar cámara\".");
 }

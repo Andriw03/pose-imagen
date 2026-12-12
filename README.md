@@ -34,6 +34,12 @@ Prioridad: gestos de mano antes que expresiones de cara; el golpe se muestra al 
 3. En **Gestos** puedes activar/desactivar cada gesto y reemplazar su imagen por una propia (se guarda en el navegador).
 4. **Log** muestra el registro de carga y errores.
 
+## Imágenes y configuración predefinidas
+
+- Las imágenes por defecto están en `img/` y se asignan en `DEF_IMG` (index.html). Golpe y Puño comparten imagen, igual que Mano arriba y Dos manos arriba.
+- Rock, Apuntar arriba y Mano abierta vienen desactivados (`DEF_OFF`).
+- Cada usuario puede cambiar imágenes y activar/desactivar gestos desde **Ajustes**; eso se guarda solo en su navegador. **Restaurar** vuelve a la imagen predefinida.
+
 ## Ajustes
 
 Los umbrales están en el objeto `T` al inicio del script: súbelos si hay falsos positivos, bájalos si un gesto cuesta activarlo. Los modelos de cara y manos se ejecutan en frames alternados para mantener la fluidez en el celular.
