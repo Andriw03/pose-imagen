@@ -31,7 +31,7 @@ Prioridad: gestos de mano antes que expresiones de cara; el golpe se muestra al 
 
 1. Abre la página publicada en GitHub Pages desde el celular (requiere HTTPS para usar la cámara).
 2. Toca **Activar cámara** y acepta el permiso. **← Salir** (o el botón atrás del celular) cierra la cámara.
-3. En **Gestos** puedes activar/desactivar cada gesto y reemplazar su imagen por una propia (se guarda en el navegador).
+3. En **Ajustes** puedes activar/desactivar cada gesto y reemplazar su imagen por una propia (se guarda en el navegador).
 
 ## Imágenes y configuración predefinidas
 
@@ -42,3 +42,7 @@ Prioridad: gestos de mano antes que expresiones de cara; el golpe se muestra al 
 ## Ajustes
 
 Los umbrales están en el objeto `T` al inicio del script: súbelos si hay falsos positivos, bájalos si un gesto cuesta activarlo. Los modelos de cara y manos se ejecutan en frames alternados para mantener la fluidez en el celular.
+
+## Diagnóstico
+
+Agrega `?debug` a la URL para ver el botón **Log** con el registro de carga, cámara y errores.

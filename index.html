@@ -58,12 +58,68 @@ nav select{font:600 15px/1 system-ui,sans-serif;border:0;border-radius:999px;pad
 
 </style>
 <script>
-window.APP_VERSION="v12";
-document.addEventListener("DOMContentLoaded",function(){
-  var start=document.getElementById("start"),msg=document.getElementById("msg");
-  start.addEventListener("click",function(){if(!window.__appReady)msg.textContent="La app todavía está cargando. Espera unos segundos y vuelve a tocar el botón."});
-  setTimeout(function(){if(!window.__appReady)msg.textContent="La app no terminó de cargar. Revisa tu conexión o desactiva el bloqueador de contenido y recarga la página."},20000);
-});
+window.APP_VERSION="v13";
+window.DEBUG=/debug/.test(location.search+location.hash);
+/* Log en pantalla: se carga antes que todo para capturar cualquier error, incluso si falla la librería */
+(function(){
+  var L=[],errs=0,box,list,btn;
+  function fmt(a){return a.map(function(x){
+    if(x instanceof Error)return x.name+": "+x.message+(x.stack?"\n"+x.stack.split("\n").slice(0,4).join("\n"):"");
+    if(x&&typeof x==="object"){if(x.name&&x.message)return x.name+": "+x.message;try{return JSON.stringify(x)}catch(e){return String(x)}}
+    return String(x);
+  }).join(" ")}
+  function add(level,args){
+    var msg=fmt(args),last=L[L.length-1];
+    if(last&&last.msg===msg&&last.level===level)last.n++;
+    else L.push({t:new Date().toTimeString().slice(0,8),level:level,msg:msg,n:1});
+    if(L.length>300)L.shift();
+    if(level==="error")errs++;
+    paint(level==="error");
+  }
+  function paint(openIt){
+    if(!list)return;
+    list.textContent="";
+    L.forEach(function(e){var d=document.createElement("div");d.className="l-"+e.level;
+      d.textContent="["+e.t+"] "+e.level.toUpperCase()+" "+e.msg+(e.n>1?" (x"+e.n+")":"");list.appendChild(d)});
+    list.scrollTop=list.scrollHeight;
+    if(errs)btn.setAttribute("data-err",errs);else btn.removeAttribute("data-err");
+    if(openIt&&window.DEBUG)box.classList.add("open");
+  }
+  ["log","info","warn","error"].forEach(function(k){var o=console[k].bind(console);
+    console[k]=function(){var a=[].slice.call(arguments);o.apply(null,a);add(k==="log"?"info":k,a)}});
+  window.addEventListener("error",function(e){
+    var t=e.target;
+    if(t&&t!==window&&(t.src||t.href)){add("error",["No se pudo cargar el recurso: "+(t.src||t.href)]);return}
+    add("error",[e.error||e.message||"Error desconocido",e.filename?"("+e.filename.split("/").pop()+":"+e.lineno+")":""]);
+  },true);
+  window.addEventListener("unhandledrejection",function(e){add("error",["Promesa rechazada:",e.reason])});
+  window.openLog=function(){box&&box.classList.add("open")};
+
+  document.addEventListener("DOMContentLoaded",function(){
+    btn=document.createElement("button");btn.id="logBtn";btn.type="button";btn.textContent="Log";
+    box=document.createElement("section");box.id="logBox";box.setAttribute("aria-label","Registro de errores");
+    box.innerHTML='<div class="bar"><b>Registro</b><button type="button" data-a="copy">Copiar</button><button type="button" data-a="clear">Limpiar</button><button type="button" class="pri" data-a="close">Cerrar</button></div><div id="logList"></div>';
+    document.body.append(btn,box);list=box.querySelector("#logList");
+    if(!window.DEBUG){btn.hidden=true;box.hidden=true;box.classList.add("off")} // solo visible con ?debug
+    btn.onclick=function(){box.classList.toggle("open")};
+    box.querySelector(".bar").onclick=function(e){
+      var a=e.target.getAttribute("data-a");
+      if(a==="close")box.classList.remove("open");
+      if(a==="clear"){L=[];errs=0;paint()}
+      if(a==="copy"){var txt=L.map(function(e){return "["+e.t+"] "+e.level+" "+e.msg+(e.n>1?" (x"+e.n+")":"")}).join("\n");
+        (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(function(){add("info",["Log copiado al portapapeles"])},function(){add("warn",["No se pudo copiar automáticamente; mantén presionado el texto para copiarlo"])})}
+    };
+    add("info",["Versión de la app: "+window.APP_VERSION]);
+    add("info",["Página: "+location.href]);
+    add("info",["HTTPS: "+(location.protocol==="https:")+" · Contexto seguro: "+window.isSecureContext+" · API de cámara: "+!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)]);
+    add("info",["Navegador: "+navigator.userAgent]);
+    paint();
+    document.getElementById("start").addEventListener("click",function(){
+      if(!window.__appReady){add("warn",["La librería todavía no termina de cargar."]);document.getElementById("msg").textContent="La app todavía está cargando. Espera unos segundos y vuelve a tocar el botón.";if(window.DEBUG)box.classList.add("open")}
+    });
+    setTimeout(function(){if(!window.__appReady){add("error",["La app no terminó de cargar en 20 s. Causa probable: la red o un bloqueador impide descargar MediaPipe desde cdn.jsdelivr.net."]);var m=document.getElementById("msg");if(m&&!m.textContent)m.textContent="La app no terminó de cargar. Revisa tu conexión o desactiva el bloqueador de contenido y recarga la página."}},20000);
+  });
+})();
 </script>
 </head>
 <body>
@@ -79,6 +135,17 @@ header h1{flex:1}
 .row input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc);vertical-align:middle}
 .row .on{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
 .row.off img{opacity:.35}
+/* Panel de log */
+#logBtn{position:fixed;right:12px;bottom:calc(env(safe-area-inset-bottom) + 84px);z-index:1001;padding:10px 14px;min-height:40px;font-size:13px;background:#000c;border:1px solid #ffffff33}
+#logBtn[data-err]::after{content:attr(data-err);background:var(--acc);color:#fff;border-radius:999px;padding:3px 7px;font-size:12px}
+#logBox{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);max-height:72vh;z-index:1002;background:#121418;border:1px solid #ffffff2a;border-radius:16px;display:none;flex-direction:column;box-shadow:0 10px 40px #000c}
+#logBox.open{display:flex}
+#logBox .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px;border-bottom:1px solid #ffffff1a}
+#logBox .bar b{flex:1}
+#logBox .bar button{padding:8px 12px;min-height:38px;font-size:13px}
+#logList{overflow:auto;padding:8px 12px;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace}
+#logList div{padding:5px 0;border-bottom:1px solid #ffffff0d;white-space:pre-wrap;overflow-wrap:anywhere}
+.l-error{color:#ff9a9a}.l-warn{color:#ffd27a}.l-info{color:#cfd3d8}
 header h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #sheet{display:flex;flex-direction:column;max-height:78vh;padding:0;overflow:hidden;z-index:50}
 .shead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #ffffff1a}
@@ -450,11 +517,12 @@ async function startCam(){
  const v={width:{ideal:portrait?960:1280},height:{ideal:portrait?1280:960},aspectRatio:{ideal:portrait?3/4:4/3},zoom:true};
  if(deviceId)v.deviceId={exact:deviceId};else v.facingMode=facing;
  console.info("Pidiendo cámara: "+(deviceId?"seleccionada":facing==="user"?"frontal":"trasera")+(portrait?" · vertical":" · horizontal"));
- try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:v})}
+ const gum=c=>Promise.race([navigator.mediaDevices.getUserMedia(c),new Promise((_,rej)=>setTimeout(()=>{const e=new Error("La cámara no respondió. Cierra otras pestañas o apps que estén usando la cámara y vuelve a intentar.");e.name="CameraTimeout";rej(e)},10000))]);
+ try{stream=await gum({audio:false,video:v})}
  catch(e){
   if(e?.name!=="OverconstrainedError"&&e?.name!=="TypeError")throw e;
   console.warn("Restricciones no soportadas, reintentando simple:",e);
-  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:deviceId?{deviceId:{exact:deviceId}}:{facingMode:facing}});
+  stream=await gum({audio:false,video:deviceId?{deviceId:{exact:deviceId}}:{facingMode:facing}});
  }
  video.srcObject=stream;
  await video.play();
@@ -588,7 +656,16 @@ addEventListener("popstate",()=>{
  if(sheetOpen()){closeSheet(true);return}
  if(!history.state?.cam&&$("intro").style.display==="none")exitView(true);
 });
-document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream)console.info("Página en segundo plano")});
+// Al cambiar de pestaña o app se suelta la cámara (así otra pestaña puede usarla) y se retoma al volver
+let resumeCam=false;
+document.addEventListener("visibilitychange",async()=>{
+ if(document.hidden){if(stream){resumeCam=true;stopCam();console.info("Pestaña oculta: cámara liberada")}return}
+ if(resumeCam&&$("intro").style.display==="none"){
+  resumeCam=false;
+  try{await startCam();console.info("Cámara retomada")}catch(e){console.error("No se pudo retomar la cámara:",e);exitView(false);$("msg").textContent="No se pudo retomar la cámara. Toca \"Activar cámara\"."}
+ }
+});
+addEventListener("pagehide",()=>stopCam());
 
 // ---------- Eventos ----------
 $("start").onclick=async()=>{
@@ -597,7 +674,7 @@ $("start").onclick=async()=>{
  catch(e){
   const t=e?.name==="NotAllowedError"?"Permiso de cámara denegado. Actívalo en la configuración del navegador.":
           e?.name==="NotFoundError"?"No se encontró ninguna cámara.":
-          e?.name==="NotReadableError"?"La cámara está siendo usada por otra app.":(e?.message||String(e));
+          e?.name==="NotReadableError"?"La cámara está ocupada por otra app o pestaña. Ciérrala y vuelve a intentar.":(e?.message||String(e));
   console.error("Falló el inicio:",e);
   $("msg").textContent=t;status("Error");b.disabled=false;b.textContent="Reintentar";
  }
